@@ -187,6 +187,7 @@ export const Sidebar = () => {
     };
 
     const principal: NavItem[] = [
+        { to: '/mon-lien-commercial', label: 'Mon lien commercial' },
         { to: '/accueil', label: 'Vanessa' },
         { to: '/ca-parle', label: 'Ça Parle' },
         { to: '/zem', label: 'Zem' },

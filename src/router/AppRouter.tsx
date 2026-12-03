@@ -44,6 +44,9 @@ import ZemAboutPage from '@/pages/ZemAboutPage';
 import ForgotPasswordPage from '@/pages/ForgotPasswordPage';
 import ResetPasswordPage from '@/pages/ResetPasswordPage';
 import MyReferencesPage from '@/pages/MyReferencesPage';
+import SubscribePage from '@/pages/SubscribePage';
+import SubscriptionStatusPage from '@/pages/SubscriptionStatusPage';
+import AffiliatePage from '@/pages/AffiliatePage';
 
 export const AppRouter = () => {
     return (
@@ -63,6 +66,10 @@ export const AppRouter = () => {
                 <Route path="/privacy" element={<PrivacyPage />} />
                 <Route path="/documentation" element={<DocumentationPage />} />
                 <Route path="/unsubscribe" element={<UnsubscribePage />} />
+                                {/* Souscription publicitaire ASILLIA : ouverte à tous, sans compte */}
+                <Route path="/souscrire" element={<SubscribePage />} />
+                <Route path="/souscrire/:code" element={<SubscribePage />} />
+                <Route path="/souscription/:id" element={<SubscriptionStatusPage />} />
 
                 {/* Protégées */}
                 <Route
@@ -273,6 +280,14 @@ export const AppRouter = () => {
                     element={
                         <ProtectedRoute>
                             <MyReferencesPage />
+                        </ProtectedRoute>
+                    }
+                />
+                <Route
+                    path="/mon-lien-commercial"
+                    element={
+                        <ProtectedRoute>
+                            <AffiliatePage />
                         </ProtectedRoute>
                     }
                 />

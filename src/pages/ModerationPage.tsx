@@ -21,12 +21,13 @@ import { ConsoleAgents } from '@/features/console/components/ConsoleAgents';
 import { ConsoleHalte } from '@/features/console/components/ConsoleHalte';
 import { ConsoleZem } from '@/features/console/components/ConsoleZem';
 import { ConsoleUac } from '@/features/console/components/ConsoleUac';
+import { ConsoleSubscriptions } from '@/features/console/components/ConsoleSubscriptions';
 import { useAlertSummary } from '@/features/console/hooks/useAlertSummary';
 
 type Section =
     | 'overview' | 'alerts' | 'journal' | 'system'
     | 'signalements' | 'ca-sert' | 'avis' | 'connaissances' | 'connecteurs'
-    | 'newsletter' | 'users' | 'zem' | 'suggestions' | 'agents' | 'halte' | 'uac';
+    | 'newsletter' | 'users' | 'zem' | 'suggestions' | 'agents' | 'halte' | 'uac' | 'souscriptions';
 
 interface NavEntry { id: Section; label: string; badge?: number }
 interface NavGroup { title: string; entries: NavEntry[] }
@@ -48,6 +49,7 @@ const SECTION_TITLES: Record<Section, string> = {
     agents: 'Agents commerciaux',
     halte: 'HALTE — alertes et affiches',
     uac: 'UAC — menu et actualités',
+    souscriptions: 'Souscriptions publicitaires',
 };
 
 export default function ModerationPage() {
@@ -78,6 +80,7 @@ export default function ModerationPage() {
         { title: 'Communication', entries: [
             { id: 'users', label: 'Utilisateurs' },
             { id: 'agents', label: 'Agents' },
+            { id: 'souscriptions', label: 'Souscriptions' },
             { id: 'halte', label: 'HALTE' },
             { id: 'newsletter', label: 'Newsletter' },
         ] },
@@ -156,6 +159,7 @@ export default function ModerationPage() {
                         {section === 'zem' && <ConsoleZem />}
                         {section === 'suggestions' && <ConsoleSuggestions />}
                         {section === 'agents' && <ConsoleAgents />}
+                        {section === 'souscriptions' && <ConsoleSubscriptions />}
                         {section === 'halte' && <ConsoleHalte />}
                         {section === 'users' && <ConsoleUsers />}
                         {section === 'newsletter' && <NewsletterComposer />}
