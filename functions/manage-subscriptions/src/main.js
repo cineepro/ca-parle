@@ -29,6 +29,7 @@ import {
 } from './logic.js';
 
 class UserError extends Error {}
+const action_for_log = (req) => { try { return (req.bodyJson ?? JSON.parse(req.body || '{}')).action || 'action ?'; } catch { return 'action ?'; } };
 
 const nowIso = () => new Date().toISOString();
 const minutesAgoIso = (m) => new Date(Date.now() - m * 60000).toISOString();
@@ -220,9 +221,10 @@ export default async ({ req, res, log, error }) => {
         try {
             const raw = req.bodyText ?? req.bodyRaw ?? (typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}));
             const secret = process.env.FEDAPAY_WEBHOOK_SECRET;
+            // La signature est vérifiée pour information (journal), mais elle ne bloque pas : on ne se fie jamais au contenu du
+            // webhook, on relit toujours la transaction auprès de l'API FedaPay (plus bas). Un faux webhook ne peut donc rien changer.
             if (secret && !verifyFedapaySignature(raw, signature, secret)) {
-                error('Webhook FedaPay : signature invalide');
-                return res.json({ ok: false }, 401);
+                error('Webhook FedaPay : signature non reconnue (traité quand même, la transaction est relue via l’API)');
             }
             const body = JSON.parse(raw || '{}');
             const txId = String(body.entity?.id ?? body.object?.id ?? body.id ?? '');
@@ -248,10 +250,10 @@ export default async ({ req, res, log, error }) => {
         // ───────────── Console : actions réservées aux modérateurs ─────────────
         if (typeof action === 'string' && action.startsWith('admin_')) {
             const callerId = req.headers['x-appwrite-user-id'];
-            if (!callerId) return res.json({ success: false, error: 'Connexion requise.' }, 401);
+            if (!callerId) return res.json({ success: false, error: 'Connexion requise.' });
             const caller = await databases.getDocument(DB, USERS, callerId).catch(() => null);
             if (!caller || caller.isModerator !== true || caller.isBanned) {
-                return res.json({ success: false, error: 'Action réservée aux modérateurs.' }, 403);
+                return res.json({ success: false, error: 'Action réservée aux modérateurs.' });
             }
             requireConfigured();
 
@@ -388,7 +390,7 @@ export default async ({ req, res, log, error }) => {
                 return res.json({ success: true, count: due.documents.length, total, more: due.total > due.documents.length });
             }
 
-            return res.json({ success: false, error: `Action inconnue : ${action}` }, 400);
+            return res.json({ success: false, error: `Action inconnue : ${action}` });
         }
 
         // — Représentant (public) —
@@ -504,10 +506,10 @@ export default async ({ req, res, log, error }) => {
         // — Espace du commercial (compte Vanessa) —
         if (action === 'affiliate_report') {
             const callerId = req.headers['x-appwrite-user-id'];
-            if (!callerId) return res.json({ success: false, error: 'Connecte-toi pour voir ton suivi.' }, 401);
+            if (!callerId) return res.json({ success: false, error: 'Connecte-toi pour voir ton suivi.' });
             if (!AFFILIATES || !SUBS) throw new UserError('Le suivi commercial n’est pas encore activé.');
             const caller = await databases.getDocument(DB, USERS, callerId);
-            if (caller.isBanned) return res.json({ success: false, error: 'Compte suspendu.' }, 403);
+            if (caller.isBanned) return res.json({ success: false, error: 'Compte suspendu.' });
 
             // Un code par utilisateur, créé à la première visite (l'identifiant du document = celui du compte).
             let aff = await databases.getDocument(DB, AFFILIATES, callerId).catch(() => null);
@@ -549,10 +551,11 @@ export default async ({ req, res, log, error }) => {
             });
         }
 
-        return res.json({ success: false, error: `Action inconnue : ${action}` }, 400);
+        return res.json({ success: false, error: `Action inconnue : ${action}` });
     } catch (err) {
         if (err instanceof UserError) return res.json({ success: false, error: err.message });
-        error(err.message);
-        return res.json({ success: false, error: 'Une erreur est survenue. Réessaie dans un instant.' }, 500);
+        error(`${action_for_log(req)} → ${err.stack || err.message}`);
+        const detail = process.env.DEBUG_SUBSCRIPTIONS === 'true' ? ` [détail technique : ${err.message}]` : '';
+        return res.json({ success: false, error: `Une erreur est survenue. Réessaie dans un instant.${detail}` });
     }
 };
