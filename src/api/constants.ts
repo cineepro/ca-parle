@@ -98,4 +98,7 @@ export const FUNCTIONS = {
     MANAGE_PROFILE: import.meta.env.VITE_APPWRITE_FUNCTION_MANAGE_PROFILE || '',
     MANAGE_SEARCH_SOURCES: import.meta.env.VITE_APPWRITE_FUNCTION_MANAGE_SEARCH_SOURCES || '',
     MANAGE_UAC: import.meta.env.VITE_APPWRITE_FUNCTION_MANAGE_UAC || '',
+
+    // Abonnements (Subscriptions)
+    MANAGE_SUBSCRIPTIONS: import.meta.env.VITE_APPWRITE_FUNCTION_MANAGE_SUBSCRIPTIONS || '',
 } as const;
