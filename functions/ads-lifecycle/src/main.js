@@ -1,0 +1,58 @@
+// functions/ads-lifecycle/src/main.js — Vanessa
+// Tâche planifiée (1 fois par jour, ex. cron « 0 6 * * * »). Ménage uniquement : la diffusion, elle, ne dépend JAMAIS de ce cron
+// (send-message vérifie les dates à chaque message). Ici on :
+//   1. passe en « expiree » les campagnes dont la date de fin est dépassée ;
+//   2. passe en « active » celles qui viennent de commencer ;
+//   3. journalise (app_events) les campagnes qui se terminent dans 5 jours ou moins, pour proposer le renouvellement.
+import { Client, Databases, Query, ID } from 'node-appwrite';
+
+import { lifecycleStep } from './logic.js';
+
+const DAY = 86400000;
+
+export default async ({ res, log, error }) => {
+    const client = new Client()
+        .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
+        .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID)
+        .setKey(process.env.APPWRITE_API_KEY);
+    const databases = new Databases(client);
+    const DB = process.env.DATABASE_ID;
+    const CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
+    const EVENTS = process.env.COLLECTION_APP_EVENTS;
+    if (!DB || !CAMPAIGNS) return res.json({ success: false, error: 'Configuration incomplète.' });
+
+    const now = new Date();
+    const stats = { expired: 0, activated: 0, warned: 0 };
+    try {
+        const docs = (await databases.listDocuments(DB, CAMPAIGNS, [Query.equal('approved', true), Query.notEqual('status', 'expiree'), Query.limit(200)])).documents;
+        for (const c of docs) {
+            const step = lifecycleStep(c, now);
+            if (!step) continue;
+            try {
+                if (step === 'expire') {
+                    await databases.updateDocument(DB, CAMPAIGNS, c.$id, { status: 'expiree', updatedAt: now.toISOString() });
+                    stats.expired++;
+                    log(`⏹️ Campagne ${c.$id} (${c.clientName}) terminée.`);
+                } else if (step === 'activate') {
+                    await databases.updateDocument(DB, CAMPAIGNS, c.$id, { status: 'active', updatedAt: now.toISOString() });
+                    stats.activated++;
+                    log(`▶️ Campagne ${c.$id} (${c.clientName}) démarrée.`);
+                } else if (step === 'warn') {
+                    const left = Math.ceil((Date.parse(c.endsAt) - now.getTime()) / DAY);
+                    await databases.updateDocument(DB, CAMPAIGNS, c.$id, { endWarnedAt: now.toISOString() });
+                    if (EVENTS) await databases.createDocument(DB, EVENTS, ID.unique(), {
+                        type: 'campaign_ending_soon', severity: 'info', source: 'ads-lifecycle',
+                        message: `Campagne « ${c.clientName} » (offre ${c.offer}) : fin dans ${left} jour(s) — penser au renouvellement.`.slice(0, 300),
+                        meta: JSON.stringify({ campaignId: c.$id, endsAt: c.endsAt }).slice(0, 900), createdAt: now.toISOString(),
+                    });
+                    stats.warned++;
+                }
+            } catch (e) { error(`Campagne ${c.$id} : ${e.message}`); }
+        }
+        log(`ads-lifecycle : ${stats.activated} démarrée(s), ${stats.expired} terminée(s), ${stats.warned} alerte(s) de fin proche.`);
+        return res.json({ success: true, ...stats });
+    } catch (e) {
+        error(`ads-lifecycle : ${e.message}`);
+        return res.json({ success: false, error: e.message });
+    }
+};

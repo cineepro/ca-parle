@@ -49,6 +49,7 @@ import { InputFile } from 'node-appwrite/file';
 import { findKnowledgeCandidates, interleave, CANDIDATE_POOL } from './knowledgeSearch.js';
 import { routeConnectors, routingCatalog, shouldSkipRouting, splitTokens, NOTEBOOK_CONNECTOR_ID, MAX_ROUTED } from './routing.js';
 import { searchKnowledge, rankConnectors, GENERAL_CONNECTOR } from './qdrantSearch.js';
+import { loadCampaigns, pickAd, appendAd, recordImpression } from './ads.js';
 
 // Modèle Claude utilisé par défaut pour les réponses de Vanessa : Haiku 4.5 (le moins cher).
 // Sonnet 5 reste plus fidèle au personnage mais consomme bien plus. Pour en changer SANS toucher
@@ -66,6 +67,10 @@ const MAX_CONNECTOR_INSTRUCTIONS_CHARS = 4000;
 
 // ── Réglages de la recherche Qdrant (voir l'en-tête du fichier) ──
 const QDRANT_MODE = String(process.env.QDRANT_SEARCH_MODE || 'off').toLowerCase(); // off | shadow | on
+// Moteur publicitaire (campagnes, plafond de fréquence, mention « PUB : » ajoutée par le code).
+// off = ancien mécanisme (notes « publicite » demandées au modèle) ; on = nouveau moteur. Voir docs/PUBLICITE.md.
+const ADS_ENGINE = String(process.env.ADS_ENGINE || 'off').toLowerCase();
+const ADS_GAP = Math.max(1, parseInt(process.env.ADS_MIN_GAP_REPLIES || '3', 10) || 3);
 const QDRANT_CANDIDATES = Math.max(4, parseInt(process.env.QDRANT_CANDIDATES || '12', 10) || 12); // notes demandées à Qdrant
 const QDRANT_TIMEOUT_MS = parseInt(process.env.QDRANT_TIMEOUT_MS || '4000', 10) || 4000;
 const QDRANT_MIN_DENSE = parseFloat(process.env.QDRANT_MIN_DENSE); // NaN si absent : pas de seuil
@@ -1192,7 +1197,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         },
         body: JSON.stringify({
             model: replyModel,
-            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + resourcesContext + lexiconContext + memoryContext + publiciteContext,
+            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + resourcesContext + lexiconContext + memoryContext + (ADS_ENGINE === 'on' ? '' : publiciteContext),
             messages,
             max_tokens: VANESSA_MAX_TOKENS,
         }),
@@ -1623,7 +1628,33 @@ export default async ({ req, res, log, error }) => {
                             callerId, log,
                         });
                     }
-                    const reply = result.text;
+                    let reply = result.text;
+
+                    // ── Publicité (moteur de campagnes) ──
+                    // Ajoutée ICI, par le code, jamais par le modèle. Pas de pub : pour un échange vocal (la mention serait lue
+                    // à voix haute), pour l'analyse d'image, en mode émission, ni si la personne parle d'un sujet sensible.
+                    if (ADS_ENGINE === 'on' && reply && !isVoice && !pendingImage && !conversation.emissionTopic) {
+                        try {
+                            const COLLECTION_AD_CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
+                            const campaigns = await loadCampaigns({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, log });
+                            const lastUserText = [...history].reverse().find((m) => m.senderId !== VANESSA_USER_ID)?.content || '';
+                            const ad = pickAd({
+                                campaigns, history, vanessaId: VANESSA_USER_ID, lastUserText, gap: ADS_GAP,
+                                sensitive: needsUrgentResources(history, VANESSA_USER_ID),
+                            });
+                            if (ad) {
+                                const withAd = appendAd(reply, ad, MAX_MESSAGE_CHARS);
+                                if (withAd) {
+                                    reply = withAd;
+                                    log(`📣 Pub affichée : campagne ${ad.$id} (${ad.clientName || '?'}, offre ${ad.offer})`);
+                                    await recordImpression({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign: ad, log });
+                                }
+                            }
+                        } catch (adErr) {
+                            log(`⚠️ Moteur publicitaire en échec (la réponse part sans pub) : ${adErr.message}`);
+                            await emitEvent('ads_engine_failed', 'warning', adErr.message);
+                        }
+                    }
 
                     log(`🔮 Réponse générée : ${reply ? reply.slice(0, 80) : 'null'}`);
                     if (reply) {

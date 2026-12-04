@@ -1,0 +1,144 @@
+// functions/manage-campaigns/src/main.js — Vanessa
+// Campagnes publicitaires : une souscription payée devient une campagne, qui s'allume et s'éteint toute seule.
+// Réservé aux modérateurs (vérifié ici, jamais côté client). Appelée depuis la Console.
+//
+//   { action: 'list' }                                        → toutes les campagnes (statut calculé par les dates)
+//   { action: 'get', id }
+//   { action: 'create_from_subscription', subscriptionId, startDate? }   → brouillon pré-rempli (startDate : AAAA-MM-JJ, heure du Bénin)
+//   { action: 'update', id, adLine?, factSheet?, keywords?, tone?, adminNote?, clientName?, startDate? }
+//   { action: 'approve', id }       → exige : souscription soldée, ligne de pub écrite, dates posées
+//   { action: 'unapprove', id }     → retire la campagne de la diffusion (retour brouillon)
+//   { action: 'pause', id } / { action: 'resume', id } / { action: 'cancel', id }
+//   { action: 'extend', id, days }  → renouvellement (repart de la fin actuelle)
+//   { action: 'preview', id }       → la ligne exacte qui s'affichera, et si elle est diffusée maintenant
+import { Client, Databases, Query, ID } from 'node-appwrite';
+import {
+    computeWindow, extendEnd, displayStatus, daysLeft, draftFromSubscription, cleanEdits, approvalProblem, cleanAdLine, OFFER_DAYS, AD_OFFERS,
+} from './logic.js';
+
+class UserError extends Error {}
+const nowIso = () => new Date().toISOString();
+
+export default async ({ req, res, log, error }) => {
+    const client = new Client()
+        .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
+        .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID)
+        .setKey(process.env.APPWRITE_API_KEY);
+    const databases = new Databases(client);
+    const DB = process.env.DATABASE_ID;
+    const USERS = process.env.COLLECTION_USERS;
+    const CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
+    const SUBS = process.env.COLLECTION_SUB_SUBSCRIPTIONS;
+
+    try {
+        if (!DB || !USERS || !CAMPAIGNS || !SUBS) throw new UserError('Configuration incomplète (DATABASE_ID, COLLECTION_USERS, COLLECTION_AD_CAMPAIGNS, COLLECTION_SUB_SUBSCRIPTIONS).');
+        const callerId = req.headers['x-appwrite-user-id'];
+        if (!callerId) return res.json({ success: false, error: 'Connexion requise.' });
+        const caller = await databases.getDocument(DB, USERS, callerId).catch(() => null);
+        if (!caller || caller.isModerator !== true || caller.isBanned) return res.json({ success: false, error: 'Action réservée aux modérateurs.' });
+
+        const body = req.bodyJson ?? JSON.parse(req.body || '{}');
+        const { action } = body;
+        const now = new Date();
+
+        const row = (c) => ({
+            id: c.$id, subscriptionId: c.subscriptionId, offer: c.offer, clientName: c.clientName || '',
+            adLine: c.adLine || '', factSheet: c.factSheet || '', keywords: c.keywords || '', tone: c.tone || '',
+            startsAt: c.startsAt || '', endsAt: c.endsAt || '', approved: c.approved === true, storedStatus: c.status,
+            status: displayStatus(c, now), daysLeft: daysLeft(c, now),
+            impressions: c.impressions || 0, lastShownAt: c.lastShownAt || '',
+            adminNote: c.adminNote || '', approvedAt: c.approvedAt || '', createdAt: c.createdAt,
+        });
+        const load = async (id) => {
+            const c = await databases.getDocument(DB, CAMPAIGNS, String(id || '')).catch(() => null);
+            if (!c) throw new UserError('Campagne introuvable.');
+            return c;
+        };
+        const save = (id, data) => databases.updateDocument(DB, CAMPAIGNS, id, { ...data, updatedAt: nowIso() });
+        const startDateOf = (iso) => new Date(Date.parse(iso) + 3600000).toISOString().slice(0, 10); // jour béninois d'un instant UTC
+
+        if (action === 'list') {
+            const docs = (await databases.listDocuments(DB, CAMPAIGNS, [Query.orderDesc('createdAt'), Query.limit(200)])).documents;
+            const rows = docs.map(row);
+            return res.json({
+                success: true, campaigns: rows,
+                totals: {
+                    active: rows.filter((r) => r.status === 'active').length,
+                    planned: rows.filter((r) => r.status === 'planifiee').length,
+                    drafts: rows.filter((r) => r.status === 'brouillon').length,
+                    endingSoon: rows.filter((r) => r.status === 'active' && r.daysLeft !== null && r.daysLeft <= 5).length,
+                    impressions: rows.reduce((n, r) => n + r.impressions, 0),
+                },
+            });
+        }
+        if (action === 'get' || action === 'preview') {
+            const c = await load(body.id);
+            const r = row(c);
+            if (action === 'get') return res.json({ success: true, campaign: r });
+            return res.json({ success: true, line: r.adLine ? `PUB : ${cleanAdLine(r.adLine)}` : '', servingNow: r.status === 'active' && AD_OFFERS.includes(r.offer), status: r.status });
+        }
+
+        if (action === 'create_from_subscription') {
+            const sub = await databases.getDocument(DB, SUBS, String(body.subscriptionId || '')).catch(() => null);
+            if (!sub || sub.status === 'brouillon' || sub.status === 'annulee') throw new UserError('Souscription introuvable, non confirmée ou annulée.');
+            const existing = await databases.listDocuments(DB, CAMPAIGNS, [Query.equal('subscriptionId', sub.$id), Query.limit(1)]);
+            if (existing.documents.length > 0) throw new UserError('Une campagne existe déjà pour cette souscription.');
+            const data = { ...draftFromSubscription(sub), status: 'brouillon', approved: false, impressions: 0, createdAt: nowIso(), updatedAt: nowIso() };
+            if (body.startDate) {
+                const w = computeWindow(sub.offer, body.startDate);
+                if (w.error) throw new UserError(w.error);
+                Object.assign(data, w);
+            }
+            const created = await databases.createDocument(DB, CAMPAIGNS, ID.unique(), data);
+            log(`📣 Campagne ${created.$id} créée (brouillon) pour la souscription ${sub.$id}`);
+            return res.json({ success: true, campaign: row(created) });
+        }
+
+        if (action === 'update') {
+            const c = await load(body.id);
+            const data = cleanEdits(body);
+            if (body.startDate) {
+                const w = computeWindow(c.offer, body.startDate);
+                if (w.error) throw new UserError(w.error);
+                Object.assign(data, w);
+            }
+            // Une campagne déjà approuvée dont le texte change doit être RE-validée : elle repasse en brouillon.
+            const textChanged = ['adLine', 'factSheet'].some((k) => k in data && data[k] !== (c[k] || ''));
+            if (c.approved === true && textChanged) { data.approved = false; data.status = 'brouillon'; }
+            return res.json({ success: true, campaign: row(await save(c.$id, data)), backToDraft: data.approved === false });
+        }
+
+        if (action === 'approve') {
+            const c = await load(body.id);
+            const sub = await databases.getDocument(DB, SUBS, c.subscriptionId).catch(() => null);
+            const problem = approvalProblem(c, sub);
+            if (problem) throw new UserError(problem);
+            const u = await save(c.$id, { approved: true, status: 'planifiee', approvedAt: nowIso(), approvedBy: callerId });
+            log(`✅ Campagne ${c.$id} approuvée par ${callerId}`);
+            return res.json({ success: true, campaign: row(u) });
+        }
+        if (action === 'unapprove') {
+            const c = await load(body.id);
+            return res.json({ success: true, campaign: row(await save(c.$id, { approved: false, status: 'brouillon' })) });
+        }
+        if (action === 'pause' || action === 'resume' || action === 'cancel') {
+            const c = await load(body.id);
+            const status = action === 'pause' ? 'pause' : action === 'cancel' ? 'annulee' : (c.approved === true ? 'planifiee' : 'brouillon');
+            return res.json({ success: true, campaign: row(await save(c.$id, { status })) });
+        }
+
+        if (action === 'extend') {
+            const c = await load(body.id);
+            if (!c.endsAt) throw new UserError('Pose d’abord la date de début.');
+            const e = extendEnd(c.endsAt, body.days, now);
+            if (e.error) throw new UserError(e.error);
+            return res.json({ success: true, campaign: row(await save(c.$id, { endsAt: e.endsAt, endWarnedAt: '', status: c.approved === true ? 'planifiee' : c.status })) });
+        }
+
+        return res.json({ success: false, error: 'Action inconnue.' });
+    } catch (err) {
+        if (err instanceof UserError) return res.json({ success: false, error: err.message });
+        error(`manage-campaigns : ${err.message}`);
+        return res.json({ success: false, error: 'Erreur interne.' });
+    }
+};
