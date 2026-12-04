@@ -29,6 +29,10 @@ export interface Story extends Models.Document {
     isPinned: boolean;
     moderationStatus: ModerationStatus;
     referenceIds?: string[];
+    // Publication payée par un client (offres publicitaires) : toujours signalée « Sponsorisé »
+    isSponsored?: boolean;
+    campaignId?: string;
+    sponsorName?: string;
     createdAt: string;
     updatedAt?: string;
 }

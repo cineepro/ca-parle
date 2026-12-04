@@ -9,6 +9,7 @@ import type { Story } from '../services/storyService';
 import { getStoryImageUrl } from '../services/storyService';
 import { StoryTypeBadge } from './StoryTypeBadge';
 import { StoryStatusBadge } from './StoryStatusBadge';
+import { SponsoredBadge } from './SponsoredBadge';
 import { VANESSA_USER_ID } from '@/api/constants';
 import { useReactions } from '@/features/reactions/hooks/useReactions';
 import { recordSignal } from '../utils/feedRanking';
@@ -170,6 +171,7 @@ export const StoryReel = ({ story, near }: Props) => {
                     <span aria-hidden="true">·</span>
                     <span>{timeAgo(story.$createdAt)}</span>
                     <span aria-hidden="true">·</span>
+                    <SponsoredBadge story={story} />
                     <StoryStatusBadge status={story.status} />
                 </div>
 

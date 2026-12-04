@@ -10,11 +10,25 @@
 //   { action: 'unapprove', id }     → retire la campagne de la diffusion (retour brouillon)
 //   { action: 'pause', id } / { action: 'resume', id } / { action: 'cancel', id }
 //   { action: 'extend', id, days }  → renouvellement (repart de la fin actuelle)
+//   { action: 'generate_post', id, hint? }  → brouillon de publication drôle (espace ragots) écrit par Vanessa, à relire
+//   { action: 'publish_post', id }  → publie le brouillon (badge « Sponsorisé », quota de l'offre, jamais épinglée, sans notification)
 //   { action: 'preview', id }       → la ligne exacte qui s'affichera, et si elle est diffusée maintenant
 import { Client, Databases, Query, ID } from 'node-appwrite';
 import {
-    computeWindow, extendEnd, displayStatus, daysLeft, draftFromSubscription, cleanEdits, approvalProblem, cleanAdLine, OFFER_DAYS, AD_OFFERS,
+    computeWindow, extendEnd, displayStatus, daysLeft, draftFromSubscription, cleanEdits, approvalProblem, cleanAdLine, AD_OFFERS,
+    publishProblem, finalPostContent, slugify, parsePostJson, buildPostUserMessage, postsAllowedOf, POST_SYSTEM_PROMPT, text,
 } from './logic.js';
+
+const CLAUDE_MODEL = process.env.VANESSA_MODEL || 'claude-haiku-4-5-20251001';
+
+/** Masque les publications sponsorisées d'une campagne (fin de contrat, annulation, retrait). Retourne le nombre masqué. */
+async function hideSponsoredStories(databases, DB, STORIES, campaignId) {
+    if (!STORIES) return 0;
+    let n = 0;
+    const list = await databases.listDocuments(DB, STORIES, [Query.equal('campaignId', campaignId), Query.equal('moderationStatus', 'visible'), Query.limit(100)]);
+    for (const st of list.documents) { await databases.updateDocument(DB, STORIES, st.$id, { moderationStatus: 'masque' }); n++; }
+    return n;
+}
 
 class UserError extends Error {}
 const nowIso = () => new Date().toISOString();
@@ -29,6 +43,8 @@ export default async ({ req, res, log, error }) => {
     const USERS = process.env.COLLECTION_USERS;
     const CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
     const SUBS = process.env.COLLECTION_SUB_SUBSCRIPTIONS;
+    const STORIES = process.env.COLLECTION_STORIES;      // publications sponsorisées (facultatif tant qu'on n'en publie pas)
+    const VANESSA_ID = process.env.VANESSA_USER_ID;
 
     try {
         if (!DB || !USERS || !CAMPAIGNS || !SUBS) throw new UserError('Configuration incomplète (DATABASE_ID, COLLECTION_USERS, COLLECTION_AD_CAMPAIGNS, COLLECTION_SUB_SUBSCRIPTIONS).');
@@ -48,6 +64,8 @@ export default async ({ req, res, log, error }) => {
             status: displayStatus(c, now), daysLeft: daysLeft(c, now),
             impressions: c.impressions || 0, lastShownAt: c.lastShownAt || '',
             adminNote: c.adminNote || '', approvedAt: c.approvedAt || '', createdAt: c.createdAt,
+            postTitle: c.postTitle || '', postContent: c.postContent || '', postsPublished: c.postsPublished || 0,
+            postsAllowed: postsAllowedOf(c), lastPostAt: c.lastPostAt || '',
         });
         const load = async (id) => {
             const c = await databases.getDocument(DB, CAMPAIGNS, String(id || '')).catch(() => null);
@@ -119,12 +137,14 @@ export default async ({ req, res, log, error }) => {
         }
         if (action === 'unapprove') {
             const c = await load(body.id);
-            return res.json({ success: true, campaign: row(await save(c.$id, { approved: false, status: 'brouillon' })) });
+            const hidden = await hideSponsoredStories(databases, DB, STORIES, c.$id).catch((e) => { error(`Masquage des publications : ${e.message}`); return 0; });
+            return res.json({ success: true, campaign: row(await save(c.$id, { approved: false, status: 'brouillon' })), hiddenPosts: hidden });
         }
         if (action === 'pause' || action === 'resume' || action === 'cancel') {
             const c = await load(body.id);
             const status = action === 'pause' ? 'pause' : action === 'cancel' ? 'annulee' : (c.approved === true ? 'planifiee' : 'brouillon');
-            return res.json({ success: true, campaign: row(await save(c.$id, { status })) });
+            const hidden = action === 'cancel' ? await hideSponsoredStories(databases, DB, STORIES, c.$id).catch((e) => { error(`Masquage des publications : ${e.message}`); return 0; }) : 0;
+            return res.json({ success: true, campaign: row(await save(c.$id, { status })), hiddenPosts: hidden });
         }
 
         if (action === 'extend') {
@@ -133,6 +153,44 @@ export default async ({ req, res, log, error }) => {
             const e = extendEnd(c.endsAt, body.days, now);
             if (e.error) throw new UserError(e.error);
             return res.json({ success: true, campaign: row(await save(c.$id, { endsAt: e.endsAt, endWarnedAt: '', status: c.approved === true ? 'planifiee' : c.status })) });
+        }
+
+        // ───── Publications sponsorisées (espace ragots) ─────
+        if (action === 'generate_post') {
+            const c = await load(body.id);
+            if (!AD_OFFERS.includes(c.offer)) throw new UserError('Cette offre ne comprend pas de publication sponsorisée.');
+            if (!c.factSheet && !c.adLine) throw new UserError('Remplis d’abord la ligne de pub ou la fiche du client : Vanessa n’invente rien.');
+            const key = process.env.ANTHROPIC_API_KEY;
+            if (!key) throw new UserError('ANTHROPIC_API_KEY manquante sur cette Function.');
+            const r = await fetch('https://api.anthropic.com/v1/messages', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+                body: JSON.stringify({ model: CLAUDE_MODEL, system: POST_SYSTEM_PROMPT, max_tokens: 1200, messages: [{ role: 'user', content: buildPostUserMessage(c, body.hint) }] }),
+            });
+            if (!r.ok) { error(`Claude ${r.status} : ${(await r.text()).slice(0, 300)}`); throw new UserError('Le brouillon n’a pas pu être généré (service IA indisponible). Réessaie dans un instant.'); }
+            const data = await r.json();
+            const parsed = parsePostJson(data.content?.find((b) => b.type === 'text')?.text);
+            if (!parsed) throw new UserError('La réponse de l’IA était illisible. Réessaie.');
+            return res.json({ success: true, campaign: row(await save(c.$id, { postTitle: parsed.title, postContent: parsed.content })) });
+        }
+
+        if (action === 'publish_post') {
+            const c = await load(body.id);
+            const problem = publishProblem(c, now);
+            if (problem) throw new UserError(problem);
+            if (!STORIES || !VANESSA_ID) throw new UserError('Configuration incomplète (COLLECTION_STORIES, VANESSA_USER_ID).');
+            const title = text(c.postTitle, 120);
+            const story = await databases.createDocument(DB, STORIES, ID.unique(), {
+                title, slug: slugify(title), content: finalPostContent(c),
+                type: 'reaction', status: 'rumeur', categoryId: 'insolite',
+                authorId: VANESSA_ID, authorName: 'Vanessa', isAnonymous: false,
+                viewCount: 0, reactionsCount: 0, commentsCount: 0, trendingScore: 0,
+                isPinned: false, moderationStatus: 'visible', referenceIds: [], createdAt: nowIso(),
+                isSponsored: true, campaignId: c.$id, sponsorName: text(c.clientName, 120),
+            });
+            const u = await save(c.$id, { postsPublished: (c.postsPublished || 0) + 1, lastPostAt: nowIso(), postTitle: '', postContent: '' });
+            log(`📰 Publication sponsorisée ${story.$id} (campagne ${c.$id}) par ${callerId}`);
+            return res.json({ success: true, campaign: row(u), storyId: story.$id });
         }
 
         return res.json({ success: false, error: 'Action inconnue.' });

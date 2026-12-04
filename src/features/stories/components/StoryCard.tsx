@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Story } from '../services/storyService';
 import { StoryTypeBadge } from './StoryTypeBadge';
 import { StoryStatusBadge } from './StoryStatusBadge';
+import { SponsoredBadge } from './SponsoredBadge';
 import { ShareButton } from './ShareButton';
 import { VANESSA_USER_ID } from '@/api/constants';
 import { getStoryImageUrl } from '../services/storyService';
@@ -55,7 +56,10 @@ export const StoryCard = ({ story }: { story: Story }) => {
                     <span>·</span>
                     <span>{timeAgo(story.$createdAt)}</span>
                 </div>
-                <StoryStatusBadge status={story.status} />
+                <div className="flex items-center gap-1.5">
+                    <SponsoredBadge story={story} />
+                    <StoryStatusBadge status={story.status} />
+                </div>
             </div>
 
             <div className="flex items-center gap-4 mt-3 pt-3 border-t border-gray-100 text-sm text-gray-600">

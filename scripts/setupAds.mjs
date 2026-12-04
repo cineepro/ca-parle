@@ -64,6 +64,12 @@ await int(C, 'impressions');                // nombre d'affichages (approximatif
 await str(C, 'lastShownAt', 40);            // sert à l'équité entre clients
 await str(C, 'endWarnedAt', 40);            // alerte « fin proche » déjà émise
 await str(C, 'adminNote', 1000);
+// Publications sponsorisées (phase 2) — relancer le script suffit pour ajouter ces champs à une collection existante
+await str(C, 'postTitle', 120);             // brouillon de publication en cours
+await str(C, 'postContent', 900);
+await int(C, 'postsPublished');             // publications déjà parties
+await int(C, 'postsAllowed', 100, 0);       // quota de l'offre (voir POSTS_ALLOWED dans manage-campaigns/src/logic.js)
+await str(C, 'lastPostAt', 40);
 await str(C, 'createdAt', 40, true);
 await str(C, 'updatedAt', 40);
 

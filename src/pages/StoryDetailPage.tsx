@@ -7,6 +7,7 @@ import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { storyService, getStoryImageUrl, type Story } from '@/features/stories/services/storyService';
 import { StoryTypeBadge } from '@/features/stories/components/StoryTypeBadge';
 import { StoryStatusBadge } from '@/features/stories/components/StoryStatusBadge';
+import { SponsoredBadge } from '@/features/stories/components/SponsoredBadge';
 import { ReactionBar } from '@/features/reactions/components/ReactionBar';
 import { CommentThread } from '@/features/comments/components/CommentThread';
 import { usePredictions } from '@/features/predictions/hooks/usePredictions';
@@ -110,6 +111,7 @@ export default function StoryDetailPage() {
                     <div className="flex items-center justify-between mb-3">
                         <StoryTypeBadge type={story.type} />
                         <div className="flex items-center gap-3">
+                            <SponsoredBadge story={story} />
                             <StoryStatusBadge status={story.status} />
                             <ReportButton targetType="story" targetId={story.$id} />
                         </div>

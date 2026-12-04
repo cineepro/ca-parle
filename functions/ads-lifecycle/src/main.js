@@ -19,10 +19,11 @@ export default async ({ res, log, error }) => {
     const DB = process.env.DATABASE_ID;
     const CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
     const EVENTS = process.env.COLLECTION_APP_EVENTS;
+    const STORIES = process.env.COLLECTION_STORIES; // pour masquer les publications sponsorisées d'une campagne terminée (facultatif)
     if (!DB || !CAMPAIGNS) return res.json({ success: false, error: 'Configuration incomplète.' });
 
     const now = new Date();
-    const stats = { expired: 0, activated: 0, warned: 0 };
+    const stats = { expired: 0, activated: 0, warned: 0, postsHidden: 0 };
     try {
         const docs = (await databases.listDocuments(DB, CAMPAIGNS, [Query.equal('approved', true), Query.notEqual('status', 'expiree'), Query.limit(200)])).documents;
         for (const c of docs) {
@@ -33,6 +34,11 @@ export default async ({ res, log, error }) => {
                     await databases.updateDocument(DB, CAMPAIGNS, c.$id, { status: 'expiree', updatedAt: now.toISOString() });
                     stats.expired++;
                     log(`⏹️ Campagne ${c.$id} (${c.clientName}) terminée.`);
+                    if (STORIES) {
+                        // Fin de contrat : les publications sponsorisées disparaissent aussi du fil.
+                        const posts = await databases.listDocuments(DB, STORIES, [Query.equal('campaignId', c.$id), Query.equal('moderationStatus', 'visible'), Query.limit(100)]);
+                        for (const st of posts.documents) { await databases.updateDocument(DB, STORIES, st.$id, { moderationStatus: 'masque' }); stats.postsHidden++; }
+                    }
                 } else if (step === 'activate') {
                     await databases.updateDocument(DB, CAMPAIGNS, c.$id, { status: 'active', updatedAt: now.toISOString() });
                     stats.activated++;
@@ -49,7 +55,7 @@ export default async ({ res, log, error }) => {
                 }
             } catch (e) { error(`Campagne ${c.$id} : ${e.message}`); }
         }
-        log(`ads-lifecycle : ${stats.activated} démarrée(s), ${stats.expired} terminée(s), ${stats.warned} alerte(s) de fin proche.`);
+        log(`ads-lifecycle : ${stats.activated} démarrée(s), ${stats.expired} terminée(s), ${stats.warned} alerte(s) de fin proche, ${stats.postsHidden} publication(s) masquée(s).`);
         return res.json({ success: true, ...stats });
     } catch (e) {
         error(`ads-lifecycle : ${e.message}`);

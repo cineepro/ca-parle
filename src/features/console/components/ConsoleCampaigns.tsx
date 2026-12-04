@@ -36,6 +36,69 @@ const btnPrimary = 'rounded-xl bg-brand px-3.5 py-2 text-sm font-semibold text-i
 const btnGhost = 'rounded-xl border border-gray-200 px-3.5 py-2 text-sm font-semibold text-gray-700 disabled:opacity-50';
 const field = 'w-full rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none focus:border-brand';
 
+
+// ───────── Publication sponsorisée dans l'espace ragots ─────────
+function PostPanel({ campaign, onChanged }: { campaign: Campaign; onChanged: (c: Campaign) => void }) {
+    const [title, setTitle] = useState(campaign.postTitle);
+    const [content, setContent] = useState(campaign.postContent);
+    const [hint, setHint] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [info, setInfo] = useState<string | null>(null);
+    // Quand un brouillon est généré ou qu'une publication part, on réaffiche ce que le serveur a enregistré.
+    useEffect(() => { setTitle(campaign.postTitle); setContent(campaign.postContent); }, [campaign.postTitle, campaign.postContent]);
+
+    const dirty = title !== campaign.postTitle || content !== campaign.postContent;
+    const left = campaign.postsAllowed - campaign.postsPublished;
+    const canWrite = AD_OFFERS.includes(campaign.offer);
+
+    const run = async (fn: () => Promise<{ campaign: Campaign }>, okMsg: string) => {
+        setBusy(true); setError(null); setInfo(null);
+        try { onChanged((await fn()).campaign); setInfo(okMsg); } catch (e: any) { setError(e.message || 'Action impossible.'); }
+        setBusy(false);
+    };
+
+    if (!canWrite) return null;
+    return (
+        <div className="space-y-3 rounded-2xl border border-gray-100 bg-white p-4">
+            <div className="flex items-start justify-between gap-2">
+                <div>
+                    <p className="text-sm font-bold text-gray-800">Publication dans les ragots</p>
+                    <p className="text-xs text-gray-400">Vanessa rédige un brouillon drôle à partir de la fiche du client. Tu relis, tu corriges, tu publies : rien ne part sans toi.</p>
+                </div>
+                <span className="shrink-0 rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-semibold text-gray-600">{campaign.postsPublished} / {campaign.postsAllowed} publiées</span>
+            </div>
+            {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+            {info && <p className="rounded-xl bg-green-50 p-3 text-xs text-green-700">{info}</p>}
+
+            <div className="flex flex-wrap gap-2">
+                <input value={hint} onChange={(e) => setHint(e.target.value)} maxLength={300} placeholder="Consigne facultative (ex. : insiste sur la livraison)" className="min-w-0 flex-1 rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none focus:border-brand" aria-label="Consigne pour le brouillon" />
+                <button disabled={busy} onClick={() => run(() => campaignService.generatePost(campaign.id, hint), 'Brouillon généré : relis-le avant de publier.')} className={btnGhost}>{busy ? '…' : (content ? 'Régénérer' : 'Générer un brouillon')}</button>
+            </div>
+
+            <div className="space-y-1">
+                <label htmlFor="ptitle" className="text-xs font-semibold text-gray-600">Titre</label>
+                <input id="ptitle" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} className={field} />
+                <label htmlFor="pcontent" className="text-xs font-semibold text-gray-600">Texte</label>
+                <textarea id="pcontent" value={content} onChange={(e) => setContent(e.target.value)} rows={5} maxLength={900} className={field} />
+                <p className="text-xs text-gray-400">La mention « Publication sponsorisée · {campaign.clientName || 'client'} » et le badge « Sponsorisé » sont ajoutés automatiquement.</p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+                <button disabled={busy || !dirty} onClick={() => run(() => campaignService.update(campaign.id, { postTitle: title, postContent: content }), 'Brouillon enregistré.')} className={btnGhost}>Enregistrer le brouillon</button>
+                <button
+                    disabled={busy || dirty || !title.trim() || !content.trim() || left <= 0 || campaign.status !== 'active'}
+                    onClick={() => { if (window.confirm('Publier maintenant dans le fil des ragots ? Tous les utilisateurs pourront la voir.')) run(() => campaignService.publishPost(campaign.id), 'Publiée dans le fil des ragots.'); }}
+                    className={btnPrimary}
+                >Publier maintenant</button>
+            </div>
+            {campaign.status !== 'active' && <p className="text-xs text-amber-600">Publication possible seulement quand la campagne est en diffusion.</p>}
+            {campaign.status === 'active' && left <= 0 && <p className="text-xs text-amber-600">Quota atteint pour cette offre.</p>}
+            {dirty && <p className="text-xs text-amber-600">Enregistre le brouillon avant de publier.</p>}
+        </div>
+    );
+}
+
 // ───────── Fiche d'une campagne ─────────
 function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: () => void; onChanged: (c: Campaign) => void }) {
     const [adLine, setAdLine] = useState(campaign.adLine);
@@ -142,6 +205,8 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
                     </div>
                 )}
             </div>
+
+            {campaign.approved && <PostPanel campaign={campaign} onChanged={onChanged} />}
 
             {campaign.status !== 'annulee' && (
                 <div className="rounded-2xl border border-red-100 bg-white p-4">

@@ -10,9 +10,10 @@ export interface Campaign {
     adLine: string; factSheet: string; keywords: string; tone: string;
     startsAt: string; endsAt: string; approved: boolean; status: CampaignStatus; daysLeft: number | null;
     impressions: number; lastShownAt: string; adminNote: string; approvedAt: string; createdAt: string;
+    postTitle: string; postContent: string; postsPublished: number; postsAllowed: number; lastPostAt: string;
 }
 export interface CampaignTotals { active: number; planned: number; drafts: number; endingSoon: number; impressions: number }
-export interface CampaignEdits { adLine?: string; factSheet?: string; keywords?: string; tone?: string; adminNote?: string; clientName?: string; startDate?: string }
+export interface CampaignEdits { adLine?: string; factSheet?: string; keywords?: string; tone?: string; adminNote?: string; clientName?: string; startDate?: string; postTitle?: string; postContent?: string; postsAllowed?: number }
 
 const call = <T,>(payload: object) => callFunction<T>(FUNCTIONS.MANAGE_CAMPAIGNS, payload);
 
@@ -26,5 +27,7 @@ export const campaignService = {
     pause: (id: string) => call<{ campaign: Campaign }>({ action: 'pause', id }),
     resume: (id: string) => call<{ campaign: Campaign }>({ action: 'resume', id }),
     cancel: (id: string) => call<{ campaign: Campaign }>({ action: 'cancel', id }),
+    generatePost: (id: string, hint?: string) => call<{ campaign: Campaign }>({ action: 'generate_post', id, hint }),
+    publishPost: (id: string) => call<{ campaign: Campaign; storyId: string }>({ action: 'publish_post', id }),
     extend: (id: string, days: number) => call<{ campaign: Campaign }>({ action: 'extend', id, days }),
 };

@@ -38,3 +38,14 @@ pendant la période, puis elle disparaît toute seule. Ajouter un client = crée
 ## Écran Console
 Console → Communication → **Campagnes** (Function `manage-campaigns`, variable front `VITE_APPWRITE_FUNCTION_MANAGE_CAMPAIGNS=manage-campaigns`).
 Parcours : souscription payée → « Souscriptions à transformer » → écrire la ligne de pub → **Approuver**. La campagne s'allume à sa date de début et s'éteint à sa date de fin.
+
+## Phase 2 — publications sponsorisées (espace ragots)
+Pour chaque campagne approuvée et en diffusion : Vanessa rédige un brouillon drôle à partir de la fiche du client, l'équipe relit/corrige, puis publie.
+- Rien ne part sans validation humaine. Le brouillon n'utilise que les faits de la fiche (pas de prix ni promo inventés, jamais « j'ai goûté »).
+- La publication est signalée **deux fois** : badge « Sponsorisé · client » sur l'histoire, et mention « Publication sponsorisée · client » ajoutée au texte par le code (elle suit les partages).
+- Jamais épinglée, aucune notification envoyée à tous les utilisateurs.
+- Quota par offre dans `functions/manage-campaigns/src/logic.js` → `POSTS_ALLOWED` (M : 4, M' : 1, N : 8 — **valeurs par défaut à fixer**), modifiable campagne par campagne ; 12 h minimum entre deux publications.
+- À la fin du contrat (cron), à l'annulation ou au retrait d'une campagne, ses publications passent en « masquées ».
+
+Mise en service : (1) relancer `node scripts/setupAds.mjs` (ajoute les champs de publication) ; (2) `node scripts/setupSponsoredStories.mjs` avec `APPWRITE_COLLECTION_STORIES` (ajoute `isSponsored`, `campaignId`, `sponsorName` aux histoires) ;
+(3) variables : `manage-campaigns` → `ANTHROPIC_API_KEY`, `COLLECTION_STORIES`, `VANESSA_USER_ID` (et facultatif `VANESSA_MODEL`) ; `ads-lifecycle` → `COLLECTION_STORIES` ; (4) redéployer les deux Functions et le site.
