@@ -96,11 +96,13 @@ export default async ({ req, res, log, error }) => {
             const knowledge = await databases.listDocuments(DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, [
                 Query.equal('active', true),
                 Query.orderDesc('createdAt'),
-                Query.limit(15),
+                Query.limit(40),
             ]);
-            if (knowledge.documents.length > 0) {
+            // Les notes « publicite » ne doivent JAMAIS finir dans une chronique : ce serait de la pub sans mention « PUB : ».
+            const notes = knowledge.documents.filter((k) => k.category !== 'publicite').slice(0, 15);
+            if (notes.length > 0) {
                 knowledgeContext = '\n\nNotes internes de l\'équipe (contexte, ne jamais citer mot pour mot) :\n' +
-                    knowledge.documents.map((k) => `- [${k.category}] ${k.content}`).join('\n');
+                    notes.map((k) => `- [${k.category}] ${k.content}`).join('\n');
             }
         } catch { /* collection pas encore configurée */ }
 

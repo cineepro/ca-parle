@@ -74,3 +74,59 @@ test('mention ajoutée par le code, sans doublon de préfixe, et jamais au-delà
     assert.equal(appendAd('x'.repeat(1990), c), null, 'trop long : pas de pub plutôt qu’un message refusé');
     assert.equal(cleanAdLine('a\n\nb   c'), 'a b c', 'une seule ligne');
 });
+
+// ───────── maybeAttachAd : le point d'entrée utilisé par send-message ─────────
+import { stripAdLines, maybeAttachAd, _resetCacheForTests } from '../src/ads.js';
+
+const fakeDb = (campaigns, { failList = false, failUpdate = false } = {}) => {
+    const updates = [];
+    return {
+        updates,
+        listDocuments: async () => { if (failList) throw new Error('db down'); return { documents: campaigns }; },
+        getDocument: async (_d, _c, id) => ({ ...campaigns.find((c) => c.$id === id), impressions: 4 }),
+        updateDocument: async (_d, _c, id, data) => { if (failUpdate) throw new Error('write fail'); updates.push({ id, data }); return {}; },
+    };
+};
+const ctx = (over = {}) => ({ history: [], vanessaId: V, lastUserText: '', now: NOW, databases: fakeDb([camp({ $id: 'c1' })]), DATABASE_ID: 'db', COLLECTION_AD_CAMPAIGNS: 'ads', ...over });
+
+test('stripAdLines retire les lignes PUB imitées ou inventées par le modèle', () => {
+    assert.equal(stripAdLines('Salut !\n\nPUB : truc'), 'Salut !');
+    assert.equal(stripAdLines('a\nPUB: x\nb'), 'a\nb');
+    assert.equal(stripAdLines('Rien de spécial'), 'Rien de spécial');
+    assert.equal(stripAdLines(null), '');
+});
+
+test('maybeAttachAd : ajoute la pub, compte l’affichage, retire la pub inventée par le modèle', async () => {
+    _resetCacheForTests();
+    const db = fakeDb([camp({ $id: 'c1' })]);
+    const r = await maybeAttachAd(ctx({ reply: 'Coucou !\n\nPUB : pub inventée par le modèle', databases: db }));
+    assert.equal(r.campaign.$id, 'c1');
+    assert.equal((r.reply.match(/PUB :/g) || []).length, 1, 'une seule mention');
+    assert.ok(r.reply.includes('Chez Mama Africa'));
+    assert.ok(!r.reply.includes('inventée'));
+    assert.equal(db.updates[0].data.impressions, 5);
+});
+
+test('maybeAttachAd : skip / sensible → réponse sans aucune pub (même inventée)', async () => {
+    _resetCacheForTests();
+    for (const o of [{ skip: true }, { sensitive: true }]) {
+        const r = await maybeAttachAd(ctx({ reply: 'Ok\n\nPUB : inventée', ...o }));
+        assert.equal(r.reply, 'Ok');
+        assert.equal(r.campaign, null);
+    }
+});
+
+test('maybeAttachAd : base en panne ou écriture du compteur en échec → la réponse part quand même', async () => {
+    _resetCacheForTests();
+    let r = await maybeAttachAd(ctx({ reply: 'Salut', databases: fakeDb([camp()], { failList: true }) }));
+    assert.deepEqual([r.reply, r.campaign], ['Salut', null]);
+    _resetCacheForTests();
+    r = await maybeAttachAd(ctx({ reply: 'Salut', databases: fakeDb([camp({ $id: 'c9' })], { failUpdate: true }) }));
+    assert.ok(r.reply.includes('PUB :'), 'le compteur est non bloquant');
+});
+
+test('maybeAttachAd : collection non configurée ou réponse vide → rien ne casse', async () => {
+    _resetCacheForTests();
+    assert.equal((await maybeAttachAd(ctx({ reply: 'Salut', COLLECTION_AD_CAMPAIGNS: undefined }))).reply, 'Salut');
+    assert.equal((await maybeAttachAd(ctx({ reply: '' }))).reply, '');
+});

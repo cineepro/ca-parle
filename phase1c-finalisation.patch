@@ -1,0 +1,281 @@
+diff --git a/docs/PUBLICITE.md b/docs/PUBLICITE.md
+index a61caf3..25cab6f 100644
+--- a/docs/PUBLICITE.md
++++ b/docs/PUBLICITE.md
+@@ -7,6 +7,8 @@ pendant la période, puis elle disparaît toute seule. Ajouter un client = crée
+ - `send-message` ajoute lui-même `PUB : …` sous la réponse (le modèle ne s'en occupe plus) :
+   une pub au plus toutes les **3 réponses** de Vanessa (`ADS_MIN_GAP_REPLIES`), jamais la même campagne deux fois de suite si une autre existe,
+   rotation équitable entre clients, priorité à la campagne dont un mot-clé apparaît dans le message de la personne.
++- Le modèle n'écrit **jamais** de pub : toute ligne « PUB : » qu'il inventerait ou imiterait est retirée, et l'historique qu'il relit n'en contient plus.
++- **Connecteurs partenaires** : si un connecteur partenaire est actif et qu'il a ses propres notes « publicite », c'est son mécanisme historique qui s'applique (contrat du partenaire) et le moteur de campagnes s'efface pour ce message.
+ - **Aucune pub** : sujet sensible (même détecteur que les ressources d'urgence), échange vocal, analyse d'image, mode émission, ou si la réponse + la pub dépasseraient 2 000 caractères.
+ - La campagne n'est diffusée que si elle est **approuvée**, non suspendue, et `début ≤ maintenant ≤ fin`. La fin est vérifiée **à chaque message**.
+ - `ads-lifecycle` (cron quotidien) : passe les campagnes en « active » / « expiree » et signale celles qui finissent dans 5 jours (table `app_events`).
+@@ -15,7 +17,7 @@ pendant la période, puis elle disparaît toute seule. Ajouter un client = crée
+ ## Installation (une fois)
+ 1. `node scripts/setupAds.mjs` (mêmes variables que `setupSubscriptions.mjs`) → crée `ad_campaigns`.
+ 2. Créer deux Functions Appwrite (runtime Node, point d'entrée `src/main.js`) :
+-   - `manage-campaigns` — Execute access : **Users**. Variables : `DATABASE_ID`, `COLLECTION_USERS`, `COLLECTION_AD_CAMPAIGNS=ad_campaigns`, `COLLECTION_SUB_SUBSCRIPTIONS=sub_subscriptions`, `APPWRITE_API_KEY` (scopes databases.read/write).
++   - `manage-campaigns` — Execute access : **Users**. Variables : `DATABASE_ID`, `COLLECTION_USERS`, `COLLECTION_AD_CAMPAIGNS=ad_campaigns`, `COLLECTION_SUB_SUBSCRIPTIONS=sub_subscriptions`, `APPWRITE_API_KEY` (scopes documents.read/write).
+    - `ads-lifecycle` — Execute access : aucun. Planification : `0 6 * * *`. Variables : `DATABASE_ID`, `COLLECTION_AD_CAMPAIGNS`, `COLLECTION_APP_EVENTS`, `APPWRITE_API_KEY`.
+ 3. Sur `send-message`, ajouter `COLLECTION_AD_CAMPAIGNS=ad_campaigns`, puis (plus tard, voir ci-dessous) `ADS_ENGINE=on`.
+ 
+@@ -23,12 +25,16 @@ pendant la période, puis elle disparaît toute seule. Ajouter un client = crée
+ 1. Déployer avec `ADS_ENGINE` absent ou `off` : **rien ne change** (l'ancien mécanisme des notes « publicite » continue).
+ 2. Créer une campagne de test (nom « TEST », ligne de pub neutre), l'approuver, puis passer `ADS_ENGINE=on` et discuter avec Vanessa avec un compte de test :
+    la pub doit apparaître au plus toutes les 3 réponses, jamais en cas de sujet sensible.
+-3. **Désactiver les anciennes notes « publicite »** de la base de connaissances (Console) pour éviter qu'elles ne soient lues par `vanessa-daily-post`,
+-   qui lit encore toutes les notes actives. Les reprendre comme campagnes.
++3. Avec `ADS_ENGINE=on`, les anciennes notes « publicite » **générales** (sans connecteur) ne sont plus lues dans le chat. Reprends chacune comme une
++   campagne, puis désactive la note. (`vanessa-daily-post` ignore désormais toutes les notes « publicite », quel que soit le réglage.)
+ 4. Pour revenir en arrière : `ADS_ENGINE=off`.
+ 
+ ## Limites connues de la phase 1
+ - Les compteurs d'affichages (`impressions`) sont **approximatifs** (lecture puis écriture, sans verrou) : suffisants pour l'équité et un ordre de grandeur, pas pour facturer.
+ - Un seul `PUB :` par réponse. Pas encore : discussion autour du produit (`factSheet`), rappels de l'offre N, publications drôles, offre R, rapport client.
+-- Les tests de `functions/send-message/test/{search,load}.test.mjs` demandent `npm install` dans la Function (dépendances Appwrite) ; `ads.test.mjs` n'en a pas besoin.
++- Lancer les tests : `cd functions/send-message && node --experimental-test-module-mocks --test test/*.test.mjs` (le drapeau est nécessaire pour `search` et `load`).
+ - Il existe un `functions/send-message/main.js` à la racine, différent de `src/main.js`. Seul `src/main.js` a été modifié : vérifier lequel est réellement déployé.
++
++## Écran Console
++Console → Communication → **Campagnes** (Function `manage-campaigns`, variable front `VITE_APPWRITE_FUNCTION_MANAGE_CAMPAIGNS=manage-campaigns`).
++Parcours : souscription payée → « Souscriptions à transformer » → écrire la ligne de pub → **Approuver**. La campagne s'allume à sa date de début et s'éteint à sa date de fin.
+diff --git a/functions/send-message/src/ads.js b/functions/send-message/src/ads.js
+index 45c41fd..1665dd3 100644
+--- a/functions/send-message/src/ads.js
++++ b/functions/send-message/src/ads.js
+@@ -78,6 +78,13 @@ export function pickAd({ campaigns, now = new Date(), history = [], vanessaId, l
+     return scored[0].c;
+ }
+ 
++/** Retire de `text` toute ligne « PUB : … » (celles que le modèle aurait imitées de l'historique, ou inventées). */
++export function stripAdLines(text) {
++    const t = String(text ?? '');
++    if (!AD_MARKER.test(t)) return t;
++    return t.split('\n').filter((l) => !/^\s*PUB\s*:/i.test(l)).join('\n').trimEnd();
++}
++
+ /** Ajoute la ligne de pub sous la réponse. Retourne null si le total dépasserait la taille d'un message. */
+ export function appendAd(reply, campaign, maxChars = 2000) {
+     const line = `\n\nPUB : ${cleanAdLine(campaign.adLine)}`;
+@@ -122,4 +129,28 @@ export async function recordImpression({ databases, DATABASE_ID, COLLECTION_AD_C
+     }
+ }
+ 
++/**
++ * Point d'entrée unique pour send-message : prend la réponse du modèle, retourne la réponse FINALE (avec ou sans pub).
++ *  - Toute ligne « PUB : » écrite par le modèle est retirée : seule la pub choisie par le moteur peut apparaître.
++ *  - `skip` = pas de pub pour ce message (vocal, image, émission…) ; `sensitive` = sujet sensible.
++ *  - Ne lève JAMAIS d'erreur : en cas de souci, la réponse part sans pub.
++ * Retourne { reply, campaign } (campaign = null si aucune pub ajoutée).
++ */
++export async function maybeAttachAd({ reply, skip = false, sensitive = false, history, vanessaId, lastUserText = '', gap = DEFAULT_GAP, maxChars = 2000, databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, now = new Date(), log = () => {} }) {
++    const clean = stripAdLines(reply);
++    if (!clean || skip || sensitive) return { reply: clean, campaign: null };
++    try {
++        const campaigns = await loadCampaigns({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, now, log });
++        const ad = pickAd({ campaigns, now, history, vanessaId, lastUserText, sensitive, gap });
++        if (!ad) return { reply: clean, campaign: null };
++        const withAd = appendAd(clean, ad, maxChars);
++        if (!withAd) return { reply: clean, campaign: null };
++        await recordImpression({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign: ad, log });
++        return { reply: withAd, campaign: ad };
++    } catch (err) {
++        log(`⚠️ Moteur publicitaire en échec (la réponse part sans pub) : ${err.message}`);
++        return { reply: clean, campaign: null };
++    }
++}
++
+ export function _resetCacheForTests() { cache = { at: 0, docs: [] }; }
+diff --git a/functions/send-message/src/main.js b/functions/send-message/src/main.js
+index 13b5a5c..3bcf5f9 100644
+--- a/functions/send-message/src/main.js
++++ b/functions/send-message/src/main.js
+@@ -49,7 +49,7 @@ import { InputFile } from 'node-appwrite/file';
+ import { findKnowledgeCandidates, interleave, CANDIDATE_POOL } from './knowledgeSearch.js';
+ import { routeConnectors, routingCatalog, shouldSkipRouting, splitTokens, NOTEBOOK_CONNECTOR_ID, MAX_ROUTED } from './routing.js';
+ import { searchKnowledge, rankConnectors, GENERAL_CONNECTOR } from './qdrantSearch.js';
+-import { loadCampaigns, pickAd, appendAd, recordImpression } from './ads.js';
++import { maybeAttachAd, stripAdLines } from './ads.js';
+ 
+ // Modèle Claude utilisé par défaut pour les réponses de Vanessa : Haiku 4.5 (le moins cher).
+ // Sonnet 5 reste plus fidèle au personnage mais consomme bien plus. Pour en changer SANS toucher
+@@ -70,6 +70,8 @@ const QDRANT_MODE = String(process.env.QDRANT_SEARCH_MODE || 'off').toLowerCase(
+ // Moteur publicitaire (campagnes, plafond de fréquence, mention « PUB : » ajoutée par le code).
+ // off = ancien mécanisme (notes « publicite » demandées au modèle) ; on = nouveau moteur. Voir docs/PUBLICITE.md.
+ const ADS_ENGINE = String(process.env.ADS_ENGINE || 'off').toLowerCase();
++// Quand le moteur de campagnes est actif et qu'aucun partenaire n'est en jeu : le modèle n'écrit JAMAIS de pub (elle est ajoutée par le code).
++const ENGINE_ADS_NOTE = '\n\nRÈGLE : n\'écris jamais de ligne commençant par « PUB : » et ne fais aucune publicité de toi-même. Si un message précédent en contient une, c\'est le système qui l\'a ajoutée, pas toi : ne l\'imite pas.';
+ const ADS_GAP = Math.max(1, parseInt(process.env.ADS_MIN_GAP_REPLIES || '3', 10) || 3);
+ const QDRANT_CANDIDATES = Math.max(4, parseInt(process.env.QDRANT_CANDIDATES || '12', 10) || 12); // notes demandées à Qdrant
+ const QDRANT_TIMEOUT_MS = parseInt(process.env.QDRANT_TIMEOUT_MS || '4000', 10) || 4000;
+@@ -538,7 +540,7 @@ async function extractMemoryIfNeeded({ conversation, databases, DATABASE_ID, COL
+         const recent = await fetchRecentHistory(databases, DATABASE_ID, COLLECTION_MESSAGES, conversation.$id, MEMORY_CHECK_THRESHOLD * 2);
+         const transcript = recent
+             .filter((m) => m.content)
+-            .map((m) => `${m.senderId === VANESSA_USER_ID ? 'Vanessa' : 'Utilisateur'} : ${m.content}`)
++            .map((m) => `${m.senderId === VANESSA_USER_ID ? 'Vanessa' : 'Utilisateur'} : ${m.senderId === VANESSA_USER_ID ? stripAdLines(m.content) : m.content}`)
+             .join('\n');
+ 
+         const response = await fetch('https://api.anthropic.com/v1/messages', {
+@@ -778,6 +780,7 @@ function buildGeneralKnowledgeContext(relevant) {
+ // Infos "publicité" GÉNÉRALES (pas liées à un connecteur) — même mécanique que pour un connecteur,
+ // simplement sans filtre connectorId.
+ async function loadGeneralAds({ databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE }) {
++    if (ADS_ENGINE === 'on') return ''; // remplacées par les campagnes (ads.js) ; les pubs d'un connecteur partenaire, elles, continuent
+     try {
+         const ads = await databases.listDocuments(DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, [
+             Query.equal('active', true),
+@@ -1158,7 +1161,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
+         .filter((m) => m.type !== 'image') // Claude n'a pas besoin des anciens messages "image" en texte brut ici
+         .map((m) => ({
+             role: m.senderId === VANESSA_USER_ID ? 'assistant' : 'user',
+-            content: m.content || (m.type === 'audio' ? '[message vocal]' : m.content),
++            content: (ADS_ENGINE === 'on' && !publiciteContext && m.senderId === VANESSA_USER_ID ? stripAdLines(m.content) : m.content) || (m.type === 'audio' ? '[message vocal]' : m.content),
+         }));
+ 
+     // Claude exige une alternance STRICTE user/assistant. Si Vanessa a
+@@ -1197,7 +1200,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
+         },
+         body: JSON.stringify({
+             model: replyModel,
+-            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + resourcesContext + lexiconContext + memoryContext + (ADS_ENGINE === 'on' ? '' : publiciteContext),
++            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : '')),
+             messages,
+             max_tokens: VANESSA_MAX_TOKENS,
+         }),
+@@ -1232,6 +1235,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
+         effectiveConnectorId,
+         effectiveConnectorIds,
+         connectorFellBack,
++        partnerAds: !!publiciteContext, // un connecteur partenaire demande sa propre pub : le moteur de campagnes s'efface
+     };
+ }
+ 
+@@ -1631,29 +1635,18 @@ export default async ({ req, res, log, error }) => {
+                     let reply = result.text;
+ 
+                     // ── Publicité (moteur de campagnes) ──
+-                    // Ajoutée ICI, par le code, jamais par le modèle. Pas de pub : pour un échange vocal (la mention serait lue
+-                    // à voix haute), pour l'analyse d'image, en mode émission, ni si la personne parle d'un sujet sensible.
+-                    if (ADS_ENGINE === 'on' && reply && !isVoice && !pendingImage && !conversation.emissionTopic) {
+-                        try {
+-                            const COLLECTION_AD_CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
+-                            const campaigns = await loadCampaigns({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, log });
+-                            const lastUserText = [...history].reverse().find((m) => m.senderId !== VANESSA_USER_ID)?.content || '';
+-                            const ad = pickAd({
+-                                campaigns, history, vanessaId: VANESSA_USER_ID, lastUserText, gap: ADS_GAP,
+-                                sensitive: needsUrgentResources(history, VANESSA_USER_ID),
+-                            });
+-                            if (ad) {
+-                                const withAd = appendAd(reply, ad, MAX_MESSAGE_CHARS);
+-                                if (withAd) {
+-                                    reply = withAd;
+-                                    log(`📣 Pub affichée : campagne ${ad.$id} (${ad.clientName || '?'}, offre ${ad.offer})`);
+-                                    await recordImpression({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign: ad, log });
+-                                }
+-                            }
+-                        } catch (adErr) {
+-                            log(`⚠️ Moteur publicitaire en échec (la réponse part sans pub) : ${adErr.message}`);
+-                            await emitEvent('ads_engine_failed', 'warning', adErr.message);
+-                        }
++                    // Ajoutée ICI, par le code, jamais par le modèle. Pas de pub : échange vocal (la mention serait lue à voix haute),
++                    // analyse d'image, mode émission, sujet sensible, ni quand un connecteur partenaire gère déjà sa propre pub.
++                    if (ADS_ENGINE === 'on' && reply && !result.partnerAds) {
++                        const lastUserText = [...history].reverse().find((m) => m.senderId !== VANESSA_USER_ID)?.content || '';
++                        const attached = await maybeAttachAd({
++                            reply, history, vanessaId: VANESSA_USER_ID, lastUserText, gap: ADS_GAP, maxChars: MAX_MESSAGE_CHARS,
++                            skip: isVoice || !!pendingImage || !!conversation.emissionTopic,
++                            sensitive: needsUrgentResources(history, VANESSA_USER_ID),
++                            databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS: process.env.COLLECTION_AD_CAMPAIGNS, log,
++                        });
++                        reply = attached.reply;
++                        if (attached.campaign) log(`📣 Pub affichée : campagne ${attached.campaign.$id} (${attached.campaign.clientName || '?'}, offre ${attached.campaign.offer})`);
+                     }
+ 
+                     log(`🔮 Réponse générée : ${reply ? reply.slice(0, 80) : 'null'}`);
+diff --git a/functions/send-message/test/ads.test.mjs b/functions/send-message/test/ads.test.mjs
+index 3a5ea08..3e32c43 100644
+--- a/functions/send-message/test/ads.test.mjs
++++ b/functions/send-message/test/ads.test.mjs
+@@ -74,3 +74,59 @@ test('mention ajoutée par le code, sans doublon de préfixe, et jamais au-delà
+     assert.equal(appendAd('x'.repeat(1990), c), null, 'trop long : pas de pub plutôt qu’un message refusé');
+     assert.equal(cleanAdLine('a\n\nb   c'), 'a b c', 'une seule ligne');
+ });
++
++// ───────── maybeAttachAd : le point d'entrée utilisé par send-message ─────────
++import { stripAdLines, maybeAttachAd, _resetCacheForTests } from '../src/ads.js';
++
++const fakeDb = (campaigns, { failList = false, failUpdate = false } = {}) => {
++    const updates = [];
++    return {
++        updates,
++        listDocuments: async () => { if (failList) throw new Error('db down'); return { documents: campaigns }; },
++        getDocument: async (_d, _c, id) => ({ ...campaigns.find((c) => c.$id === id), impressions: 4 }),
++        updateDocument: async (_d, _c, id, data) => { if (failUpdate) throw new Error('write fail'); updates.push({ id, data }); return {}; },
++    };
++};
++const ctx = (over = {}) => ({ history: [], vanessaId: V, lastUserText: '', now: NOW, databases: fakeDb([camp({ $id: 'c1' })]), DATABASE_ID: 'db', COLLECTION_AD_CAMPAIGNS: 'ads', ...over });
++
++test('stripAdLines retire les lignes PUB imitées ou inventées par le modèle', () => {
++    assert.equal(stripAdLines('Salut !\n\nPUB : truc'), 'Salut !');
++    assert.equal(stripAdLines('a\nPUB: x\nb'), 'a\nb');
++    assert.equal(stripAdLines('Rien de spécial'), 'Rien de spécial');
++    assert.equal(stripAdLines(null), '');
++});
++
++test('maybeAttachAd : ajoute la pub, compte l’affichage, retire la pub inventée par le modèle', async () => {
++    _resetCacheForTests();
++    const db = fakeDb([camp({ $id: 'c1' })]);
++    const r = await maybeAttachAd(ctx({ reply: 'Coucou !\n\nPUB : pub inventée par le modèle', databases: db }));
++    assert.equal(r.campaign.$id, 'c1');
++    assert.equal((r.reply.match(/PUB :/g) || []).length, 1, 'une seule mention');
++    assert.ok(r.reply.includes('Chez Mama Africa'));
++    assert.ok(!r.reply.includes('inventée'));
++    assert.equal(db.updates[0].data.impressions, 5);
++});
++
++test('maybeAttachAd : skip / sensible → réponse sans aucune pub (même inventée)', async () => {
++    _resetCacheForTests();
++    for (const o of [{ skip: true }, { sensitive: true }]) {
++        const r = await maybeAttachAd(ctx({ reply: 'Ok\n\nPUB : inventée', ...o }));
++        assert.equal(r.reply, 'Ok');
++        assert.equal(r.campaign, null);
++    }
++});
++
++test('maybeAttachAd : base en panne ou écriture du compteur en échec → la réponse part quand même', async () => {
++    _resetCacheForTests();
++    let r = await maybeAttachAd(ctx({ reply: 'Salut', databases: fakeDb([camp()], { failList: true }) }));
++    assert.deepEqual([r.reply, r.campaign], ['Salut', null]);
++    _resetCacheForTests();
++    r = await maybeAttachAd(ctx({ reply: 'Salut', databases: fakeDb([camp({ $id: 'c9' })], { failUpdate: true }) }));
++    assert.ok(r.reply.includes('PUB :'), 'le compteur est non bloquant');
++});
++
++test('maybeAttachAd : collection non configurée ou réponse vide → rien ne casse', async () => {
++    _resetCacheForTests();
++    assert.equal((await maybeAttachAd(ctx({ reply: 'Salut', COLLECTION_AD_CAMPAIGNS: undefined }))).reply, 'Salut');
++    assert.equal((await maybeAttachAd(ctx({ reply: '' }))).reply, '');
++});
+diff --git a/functions/vanessa-daily-post/src/main.js b/functions/vanessa-daily-post/src/main.js
+index cacdeb1..68d64c8 100644
+--- a/functions/vanessa-daily-post/src/main.js
++++ b/functions/vanessa-daily-post/src/main.js
+@@ -96,11 +96,13 @@ export default async ({ req, res, log, error }) => {
+             const knowledge = await databases.listDocuments(DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, [
+                 Query.equal('active', true),
+                 Query.orderDesc('createdAt'),
+-                Query.limit(15),
++                Query.limit(40),
+             ]);
+-            if (knowledge.documents.length > 0) {
++            // Les notes « publicite » ne doivent JAMAIS finir dans une chronique : ce serait de la pub sans mention « PUB : ».
++            const notes = knowledge.documents.filter((k) => k.category !== 'publicite').slice(0, 15);
++            if (notes.length > 0) {
+                 knowledgeContext = '\n\nNotes internes de l\'équipe (contexte, ne jamais citer mot pour mot) :\n' +
+-                    knowledge.documents.map((k) => `- [${k.category}] ${k.content}`).join('\n');
++                    notes.map((k) => `- [${k.category}] ${k.content}`).join('\n');
+             }
+         } catch { /* collection pas encore configurée */ }
+ 

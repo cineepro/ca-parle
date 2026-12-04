@@ -78,6 +78,13 @@ export function pickAd({ campaigns, now = new Date(), history = [], vanessaId, l
     return scored[0].c;
 }
 
+/** Retire de `text` toute ligne « PUB : … » (celles que le modèle aurait imitées de l'historique, ou inventées). */
+export function stripAdLines(text) {
+    const t = String(text ?? '');
+    if (!AD_MARKER.test(t)) return t;
+    return t.split('\n').filter((l) => !/^\s*PUB\s*:/i.test(l)).join('\n').trimEnd();
+}
+
 /** Ajoute la ligne de pub sous la réponse. Retourne null si le total dépasserait la taille d'un message. */
 export function appendAd(reply, campaign, maxChars = 2000) {
     const line = `\n\nPUB : ${cleanAdLine(campaign.adLine)}`;
@@ -119,6 +126,30 @@ export async function recordImpression({ databases, DATABASE_ID, COLLECTION_AD_C
         campaign.impressions = (fresh.impressions || 0) + 1;
     } catch (err) {
         log(`⚠️ Compteur de diffusion non enregistré (sans effet sur la réponse) : ${err.message}`);
+    }
+}
+
+/**
+ * Point d'entrée unique pour send-message : prend la réponse du modèle, retourne la réponse FINALE (avec ou sans pub).
+ *  - Toute ligne « PUB : » écrite par le modèle est retirée : seule la pub choisie par le moteur peut apparaître.
+ *  - `skip` = pas de pub pour ce message (vocal, image, émission…) ; `sensitive` = sujet sensible.
+ *  - Ne lève JAMAIS d'erreur : en cas de souci, la réponse part sans pub.
+ * Retourne { reply, campaign } (campaign = null si aucune pub ajoutée).
+ */
+export async function maybeAttachAd({ reply, skip = false, sensitive = false, history, vanessaId, lastUserText = '', gap = DEFAULT_GAP, maxChars = 2000, databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, now = new Date(), log = () => {} }) {
+    const clean = stripAdLines(reply);
+    if (!clean || skip || sensitive) return { reply: clean, campaign: null };
+    try {
+        const campaigns = await loadCampaigns({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, now, log });
+        const ad = pickAd({ campaigns, now, history, vanessaId, lastUserText, sensitive, gap });
+        if (!ad) return { reply: clean, campaign: null };
+        const withAd = appendAd(clean, ad, maxChars);
+        if (!withAd) return { reply: clean, campaign: null };
+        await recordImpression({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign: ad, log });
+        return { reply: withAd, campaign: ad };
+    } catch (err) {
+        log(`⚠️ Moteur publicitaire en échec (la réponse part sans pub) : ${err.message}`);
+        return { reply: clean, campaign: null };
     }
 }
 

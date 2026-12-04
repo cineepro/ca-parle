@@ -49,7 +49,7 @@ import { InputFile } from 'node-appwrite/file';
 import { findKnowledgeCandidates, interleave, CANDIDATE_POOL } from './knowledgeSearch.js';
 import { routeConnectors, routingCatalog, shouldSkipRouting, splitTokens, NOTEBOOK_CONNECTOR_ID, MAX_ROUTED } from './routing.js';
 import { searchKnowledge, rankConnectors, GENERAL_CONNECTOR } from './qdrantSearch.js';
-import { loadCampaigns, pickAd, appendAd, recordImpression } from './ads.js';
+import { maybeAttachAd, stripAdLines } from './ads.js';
 
 // Modèle Claude utilisé par défaut pour les réponses de Vanessa : Haiku 4.5 (le moins cher).
 // Sonnet 5 reste plus fidèle au personnage mais consomme bien plus. Pour en changer SANS toucher
@@ -70,6 +70,8 @@ const QDRANT_MODE = String(process.env.QDRANT_SEARCH_MODE || 'off').toLowerCase(
 // Moteur publicitaire (campagnes, plafond de fréquence, mention « PUB : » ajoutée par le code).
 // off = ancien mécanisme (notes « publicite » demandées au modèle) ; on = nouveau moteur. Voir docs/PUBLICITE.md.
 const ADS_ENGINE = String(process.env.ADS_ENGINE || 'off').toLowerCase();
+// Quand le moteur de campagnes est actif et qu'aucun partenaire n'est en jeu : le modèle n'écrit JAMAIS de pub (elle est ajoutée par le code).
+const ENGINE_ADS_NOTE = '\n\nRÈGLE : n\'écris jamais de ligne commençant par « PUB : » et ne fais aucune publicité de toi-même. Si un message précédent en contient une, c\'est le système qui l\'a ajoutée, pas toi : ne l\'imite pas.';
 const ADS_GAP = Math.max(1, parseInt(process.env.ADS_MIN_GAP_REPLIES || '3', 10) || 3);
 const QDRANT_CANDIDATES = Math.max(4, parseInt(process.env.QDRANT_CANDIDATES || '12', 10) || 12); // notes demandées à Qdrant
 const QDRANT_TIMEOUT_MS = parseInt(process.env.QDRANT_TIMEOUT_MS || '4000', 10) || 4000;
@@ -538,7 +540,7 @@ async function extractMemoryIfNeeded({ conversation, databases, DATABASE_ID, COL
         const recent = await fetchRecentHistory(databases, DATABASE_ID, COLLECTION_MESSAGES, conversation.$id, MEMORY_CHECK_THRESHOLD * 2);
         const transcript = recent
             .filter((m) => m.content)
-            .map((m) => `${m.senderId === VANESSA_USER_ID ? 'Vanessa' : 'Utilisateur'} : ${m.content}`)
+            .map((m) => `${m.senderId === VANESSA_USER_ID ? 'Vanessa' : 'Utilisateur'} : ${m.senderId === VANESSA_USER_ID ? stripAdLines(m.content) : m.content}`)
             .join('\n');
 
         const response = await fetch('https://api.anthropic.com/v1/messages', {
@@ -778,6 +780,7 @@ function buildGeneralKnowledgeContext(relevant) {
 // Infos "publicité" GÉNÉRALES (pas liées à un connecteur) — même mécanique que pour un connecteur,
 // simplement sans filtre connectorId.
 async function loadGeneralAds({ databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE }) {
+    if (ADS_ENGINE === 'on') return ''; // remplacées par les campagnes (ads.js) ; les pubs d'un connecteur partenaire, elles, continuent
     try {
         const ads = await databases.listDocuments(DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, [
             Query.equal('active', true),
@@ -1158,7 +1161,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         .filter((m) => m.type !== 'image') // Claude n'a pas besoin des anciens messages "image" en texte brut ici
         .map((m) => ({
             role: m.senderId === VANESSA_USER_ID ? 'assistant' : 'user',
-            content: m.content || (m.type === 'audio' ? '[message vocal]' : m.content),
+            content: (ADS_ENGINE === 'on' && !publiciteContext && m.senderId === VANESSA_USER_ID ? stripAdLines(m.content) : m.content) || (m.type === 'audio' ? '[message vocal]' : m.content),
         }));
 
     // Claude exige une alternance STRICTE user/assistant. Si Vanessa a
@@ -1197,7 +1200,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         },
         body: JSON.stringify({
             model: replyModel,
-            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + resourcesContext + lexiconContext + memoryContext + (ADS_ENGINE === 'on' ? '' : publiciteContext),
+            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : '')),
             messages,
             max_tokens: VANESSA_MAX_TOKENS,
         }),
@@ -1232,6 +1235,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         effectiveConnectorId,
         effectiveConnectorIds,
         connectorFellBack,
+        partnerAds: !!publiciteContext, // un connecteur partenaire demande sa propre pub : le moteur de campagnes s'efface
     };
 }
 
@@ -1631,29 +1635,18 @@ export default async ({ req, res, log, error }) => {
                     let reply = result.text;
 
                     // ── Publicité (moteur de campagnes) ──
-                    // Ajoutée ICI, par le code, jamais par le modèle. Pas de pub : pour un échange vocal (la mention serait lue
-                    // à voix haute), pour l'analyse d'image, en mode émission, ni si la personne parle d'un sujet sensible.
-                    if (ADS_ENGINE === 'on' && reply && !isVoice && !pendingImage && !conversation.emissionTopic) {
-                        try {
-                            const COLLECTION_AD_CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
-                            const campaigns = await loadCampaigns({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, log });
-                            const lastUserText = [...history].reverse().find((m) => m.senderId !== VANESSA_USER_ID)?.content || '';
-                            const ad = pickAd({
-                                campaigns, history, vanessaId: VANESSA_USER_ID, lastUserText, gap: ADS_GAP,
-                                sensitive: needsUrgentResources(history, VANESSA_USER_ID),
-                            });
-                            if (ad) {
-                                const withAd = appendAd(reply, ad, MAX_MESSAGE_CHARS);
-                                if (withAd) {
-                                    reply = withAd;
-                                    log(`📣 Pub affichée : campagne ${ad.$id} (${ad.clientName || '?'}, offre ${ad.offer})`);
-                                    await recordImpression({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign: ad, log });
-                                }
-                            }
-                        } catch (adErr) {
-                            log(`⚠️ Moteur publicitaire en échec (la réponse part sans pub) : ${adErr.message}`);
-                            await emitEvent('ads_engine_failed', 'warning', adErr.message);
-                        }
+                    // Ajoutée ICI, par le code, jamais par le modèle. Pas de pub : échange vocal (la mention serait lue à voix haute),
+                    // analyse d'image, mode émission, sujet sensible, ni quand un connecteur partenaire gère déjà sa propre pub.
+                    if (ADS_ENGINE === 'on' && reply && !result.partnerAds) {
+                        const lastUserText = [...history].reverse().find((m) => m.senderId !== VANESSA_USER_ID)?.content || '';
+                        const attached = await maybeAttachAd({
+                            reply, history, vanessaId: VANESSA_USER_ID, lastUserText, gap: ADS_GAP, maxChars: MAX_MESSAGE_CHARS,
+                            skip: isVoice || !!pendingImage || !!conversation.emissionTopic,
+                            sensitive: needsUrgentResources(history, VANESSA_USER_ID),
+                            databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS: process.env.COLLECTION_AD_CAMPAIGNS, log,
+                        });
+                        reply = attached.reply;
+                        if (attached.campaign) log(`📣 Pub affichée : campagne ${attached.campaign.$id} (${attached.campaign.clientName || '?'}, offre ${attached.campaign.offer})`);
                     }
 
                     log(`🔮 Réponse générée : ${reply ? reply.slice(0, 80) : 'null'}`);
