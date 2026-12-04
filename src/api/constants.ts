@@ -101,4 +101,7 @@ export const FUNCTIONS = {
 
     // Abonnements (Subscriptions)
     MANAGE_SUBSCRIPTIONS: import.meta.env.VITE_APPWRITE_FUNCTION_MANAGE_SUBSCRIPTIONS || '',
+
+    // Campagnes publicitaires (Console)
+    MANAGE_CAMPAIGNS: import.meta.env.VITE_APPWRITE_FUNCTION_MANAGE_CAMPAIGNS || '',
 } as const;
