@@ -44,7 +44,7 @@ const BLOCKS: Block[] = [
         items: [
             'Fournir et sécuriser le service (connexion, affichage des contenus, messagerie, réponses de Vanessa, recherche).',
             'Assurer la modération et lutter contre les abus et les annonces trompeuses.',
-            'Te contacter pour des besoins opérationnels : vérification d\'e-mail, notifications, relances de Vanessa, newsletter si tu y as consenti.',
+            'Te contacter pour des besoins opérationnels : vérification d\'e-mail, notifications, relances de Vanessa, rappels sur les publicités que tu as acceptés, newsletter si tu y as consenti.',
             'Améliorer le service, à partir de statistiques qui ne te nomment pas.',
         ],
     },
@@ -62,6 +62,14 @@ const BLOCKS: Block[] = [
         paragraphs: [
             'Vanessa peut s\'appuyer sur des informations fournies par des partenaires (université, associations, médias...). Un partenaire n\'a pas accès au contenu de tes conversations : il voit seulement l\'usage de son connecteur (par exemple le nombre d\'échanges qui l\'ont concerné), sans qu\'on te nomme.',
             'Un partenaire peut demander à Vanessa de mentionner une information le concernant. Cette mention est toujours précédée de « PUB : » pour être reconnaissable.',
+        ],
+    },
+    {
+        title: '5 bis. Rappels sur les publicités',
+        paragraphs: [
+            'Si tu réagis à la publicité d\'un partenaire (toujours marquée « PUB : ») et que tu acceptes, Vanessa peut te la rappeler, deux fois au plus, dans votre discussion et par e-mail à l\'adresse de ton inscription. Pour rédiger ce rappel, Vanessa relit la partie de votre discussion qui concerne cette publicité.',
+            'Nous ne gardons pas ce texte à part : nous gardons seulement que tu as accepté, la date et le nombre de rappels envoyés, effacés 30 jours après la fin de la campagne. Le partenaire ne reçoit ni ton nom, ni ton e-mail, ni le contenu de votre discussion, seulement des chiffres globaux.',
+            'Tu peux arrêter à tout moment : en disant « stop » à Vanessa, depuis ton profil (« Rappels sur les publicités »), ou avec le lien « Se désabonner » en bas de chaque e-mail. Sans ton accord, aucun rappel n\'est envoyé.',
         ],
     },
     {
@@ -168,7 +176,7 @@ export default function PrivacyPage() {
                 <div className="bg-white rounded-3xl p-6 space-y-6 text-sm text-gray-700 leading-relaxed">
                     <div>
                         <h1 className="text-xl font-bold text-gray-800">Politique de confidentialité</h1>
-                        <p className="text-xs text-gray-400 mt-1">Dernière mise à jour : 31 octobre 2026 — Version 2.0</p>
+                        <p className="text-xs text-gray-400 mt-1">Dernière mise à jour : 5 décembre 2026 — Version 2.1</p>
                     </div>
 
                     {BLOCKS.map((b, i) => (

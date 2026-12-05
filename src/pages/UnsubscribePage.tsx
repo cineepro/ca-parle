@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { newsletterService } from '@/features/newsletter/services/newsletterService';
+import { adReminderService } from '@/features/adReminders/adReminderService';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 type Status = 'loading' | 'success' | 'error';
@@ -9,6 +10,8 @@ type Status = 'loading' | 'success' | 'error';
 export default function UnsubscribePage() {
     const [searchParams] = useSearchParams();
     const [status, setStatus] = useState<Status>('loading');
+    // ?type=ads : lien des e-mails de rappel publicitaire ; sans type : lien de la newsletter (inchangé)
+    const isAds = searchParams.get('type') === 'ads';
 
     useEffect(() => {
         const run = async () => {
@@ -19,14 +22,15 @@ export default function UnsubscribePage() {
                 return;
             }
             try {
-                await newsletterService.unsubscribe(userId, token);
+                if (isAds) await adReminderService.unsubscribe(userId, token);
+                else await newsletterService.unsubscribe(userId, token);
                 setStatus('success');
             } catch {
                 setStatus('error');
             }
         };
         run();
-    }, [searchParams]);
+    }, [searchParams, isAds]);
 
     return (
         <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
@@ -35,7 +39,7 @@ export default function UnsubscribePage() {
                 {status === 'success' && (
                     <>
                         <div className=""><CheckCircle2 className="w-11 h-11 text-ochre mx-auto" aria-hidden="true" /></div>
-                        <p className="text-sm text-gray-700">Tu ne recevras plus la newsletter de Vanessa.</p>
+                        <p className="text-sm text-gray-700">{isAds ? 'Tu ne recevras plus de rappels sur les publicités. Tu peux les réactiver depuis ton profil.' : 'Tu ne recevras plus la newsletter de Vanessa.'}</p>
                     </>
                 )}
                 {status === 'error' && (

@@ -1,0 +1,436 @@
+diff --git a/docs/PUBLICITE.md b/docs/PUBLICITE.md
+index 9347697..2d52336 100644
+--- a/docs/PUBLICITE.md
++++ b/docs/PUBLICITE.md
+@@ -98,3 +98,14 @@ Pour que ça serve vraiment, **remplis la « Fiche du client »** de chaque camp
+ 
+ ### Test conseillé (sans attendre 24 h)
+ Crée une campagne Premium de test en diffusion, réagis à sa pub (« c'est combien ? ») → la question apparaît ; réponds « oui » → Vanessa confirme. Dans Appwrite, sur la ligne `ad_interactions`, mets `nextReminderAt` à une date passée : au passage suivant du cron (entre 8h et 20h) le rappel arrive. Réponds « stop » : plus aucun rappel, et le réglage du profil apparaît désactivé.
++
++## Rapport pour le client
++Console → fiche d'une campagne approuvée → **« Rapport pour le client »** → « Préparer le rapport » : un **PDF** (chiffres clés, publications, réserves) et un **résumé à coller dans WhatsApp**.
++- **Contenu selon l'offre** : Standard/Premium → affichages, personnes ayant réagi, publications dans les ragots (vues, réactions, commentaires), et pour Premium les rappels (personnes ayant accepté, rappels envoyés, réponses) ; Référence locale → citations par Vanessa.
++- **Chiffres globaux uniquement** : jamais un nom, un e-mail ni un contenu de conversation (engagement de la charte et de la Confidentialité) — un test vérifie qu'aucun identifiant ne peut s'y glisser.
++- **Honnête** : « chiffres provisoires » tant que la campagne est en cours, « bilan final » après ; rappel que les affichages/interactions sont des estimations et qu'il n'y a pas de garantie de résultat (obligation de moyens, comme dans la charte).
++- Dates calculées à l'heure du Bénin, quel que soit l'appareil du modérateur.
++- Rien n'est envoyé automatiquement : l'équipe relit, puis envoie elle-même (WhatsApp, e-mail).
++- Mise en service : redéployer `manage-campaigns` (variables `COLLECTION_STORIES` et `COLLECTION_AD_INTERACTIONS` déjà décrites plus haut) et le site. Aucun nouveau champ en base.
++- Limite : les compteurs sont cumulés sur la campagne ; il n'y a pas encore de courbe jour par jour.
++- ⚠️ L'adresse de contact imprimée en pied de rapport (et dans la charte) vient de `ASILLIA.contactEmail` dans `src/features/subscriptions/config.ts` : remplace-la par l'adresse officielle d'ASILLIA.
+diff --git a/functions/manage-campaigns/src/logic.js b/functions/manage-campaigns/src/logic.js
+index bcdaf8c..4014f77 100644
+--- a/functions/manage-campaigns/src/logic.js
++++ b/functions/manage-campaigns/src/logic.js
+@@ -197,3 +197,85 @@ export function parsePostJson(raw) {
+         return title && content ? { title, content } : null;
+     } catch { return null; }
+ }
++
++// ───────── Rapport client ─────────
++export const OFFER_LABELS = { M: 'Standard mensuel', MH: 'Standard hebdomadaire', N: 'Premium mensuel', R: 'Référence locale' };
++
++const nb = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
++const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
++/** Jour béninois d'un instant ISO, au format JJ/MM/AAAA. */
++export const fmtDay = (iso) => {
++    const t = Date.parse(iso);
++    if (!Number.isFinite(t)) return '';
++    const [y, m, d] = new Date(t + 3600000).toISOString().slice(0, 10).split('-');
++    return `${d}/${m}/${y}`;
++};
++
++/**
++ * Rapport destiné au CLIENT : chiffres globaux uniquement, jamais une identité, jamais un contenu de conversation.
++ *  - posts : publications sponsorisées de la campagne [{ title, createdAt, viewCount, reactionsCount, commentsCount }]
++ *  - reminders : { people, consenting, reminders, replies } (offre N) ou null
++ */
++export function buildReport({ campaign: c, posts = [], reminders = null, now = new Date() }) {
++    const status = displayStatus(c, now);
++    const finished = status === 'expiree' || status === 'annulee';
++    const left = daysLeft(c, now);
++    const figures = [];
++
++    if (c.offer === 'R') {
++        figures.push({ label: 'Citations de votre entreprise par Vanessa', value: nb(c.impressions) });
++    } else {
++        figures.push({ label: 'Affichages de votre publicité dans les discussions', value: nb(c.impressions) });
++        figures.push({ label: 'Personnes ayant réagi ou posé une question', value: nb(c.interactions) });
++        const allowed = postsAllowedOf(c);
++        if (allowed > 0 || posts.length > 0) {
++            figures.push({ label: 'Publications dans l’espace ragots', value: `${nb(c.postsPublished)} sur ${allowed} incluses` });
++            if (posts.length > 0) {
++                figures.push({ label: 'Vues de ces publications', value: posts.reduce((n, p) => n + nb(p.viewCount), 0) });
++                figures.push({ label: 'Réactions', value: posts.reduce((n, p) => n + nb(p.reactionsCount), 0) });
++                figures.push({ label: 'Commentaires', value: posts.reduce((n, p) => n + nb(p.commentsCount), 0) });
++            }
++        }
++        if (c.offer === 'N' && reminders) {
++            figures.push({ label: 'Personnes ayant accepté d’être rappelées', value: nb(reminders.consenting) });
++            figures.push({ label: 'Rappels envoyés', value: nb(reminders.reminders) });
++            figures.push({ label: 'Réponses après un rappel', value: nb(reminders.replies) });
++        }
++    }
++
++    const notes = [
++        'Les affichages et les interactions sont des estimations : ils comptent ce qui a réellement été affiché ou cité dans les discussions, et la détection des réactions repose sur des mots.',
++        'ASILLIA ne communique pas l’identité des personnes qui ont discuté de votre publicité ni le contenu de leurs discussions (voir la charte de partenariat).',
++        ...(c.offer === 'N' ? ['Les rappels ne sont envoyés qu’aux personnes qui ont accepté d’être rappelées, et chacune peut les arrêter à tout moment.'] : []),
++        ...(c.offer === 'R' ? ['Une citation est comptée quand Vanessa nomme votre entreprise en réponse à une personne qui cherche ce que vous proposez.'] : []),
++        'Ces chiffres informent sur la diffusion ; ils ne constituent pas une garantie de résultat (obligation de moyens).',
++    ];
++
++    return {
++        clientName: c.clientName || '', offer: c.offer, offerLabel: OFFER_LABELS[c.offer] || c.offer,
++        startsAt: c.startsAt || '', endsAt: c.endsAt || '', startDay: fmtDay(c.startsAt), endDay: fmtDay(c.endsAt), generatedDay: fmtDay(now.toISOString()),
++        status, provisional: !finished,
++        statusLine: finished
++            ? (status === 'annulee' ? 'Campagne annulée : bilan à la date d’arrêt.' : 'Campagne terminée : bilan final.')
++            : status === 'planifiee' ? 'Campagne planifiée : elle n’a pas encore commencé.'
++            : `Campagne en cours : chiffres provisoires${left !== null && left > 0 ? ` (${plural(left, 'jour')} restant${left > 1 ? 's' : ''})` : ''}.`,
++        figures,
++        posts: posts.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).map((p) => ({
++            title: String(p.title || '').slice(0, 120), publishedAt: p.createdAt || '', publishedDay: fmtDay(p.createdAt), views: nb(p.viewCount), reactions: nb(p.reactionsCount), comments: nb(p.commentsCount),
++        })),
++        notes, generatedAt: now.toISOString(),
++    };
++}
++
++/** Résumé court, prêt à coller dans WhatsApp. */
++export function reportText(r) {
++    const lines = [
++        `📊 Rapport Vanessa — ${r.clientName}`,
++        `Offre ${r.offerLabel} · du ${r.startDay} au ${r.endDay}`,
++        r.statusLine, '',
++        ...r.figures.map((f) => `• ${f.label} : ${f.value}`), '',
++        'Ces chiffres sont des estimations, sans garantie de résultat. Le détail est dans le rapport PDF.',
++        '— ASILLIA / Vanessa',
++    ];
++    return lines.join('\n');
++}
+diff --git a/functions/manage-campaigns/src/main.js b/functions/manage-campaigns/src/main.js
+index 048e0ec..6d3e79c 100644
+--- a/functions/manage-campaigns/src/main.js
++++ b/functions/manage-campaigns/src/main.js
+@@ -12,12 +12,13 @@
+ //   { action: 'extend', id, days }  → renouvellement (repart de la fin actuelle)
+ //   { action: 'generate_post', id, hint? }  → brouillon de publication drôle (espace ragots) écrit par Vanessa, à relire
+ //   { action: 'publish_post', id }  → publie le brouillon (badge « Sponsorisé », quota de l'offre, jamais épinglée, sans notification)
++//   { action: 'report', id }  → rapport client (chiffres globaux : affichages, interactions, publications, rappels, citations)
+ //   { action: 'reminder_stats', id }  → offre N : personnes ayant réagi / accepté d'être rappelées / rappels envoyés / réponses (chiffres globaux)
+ //   { action: 'preview', id }       → la ligne exacte qui s'affichera, et si elle est diffusée maintenant
+ import { Client, Databases, Query, ID } from 'node-appwrite';
+ import {
+     computeWindow, extendEnd, displayStatus, daysLeft, draftFromSubscription, cleanEdits, approvalProblem, cleanAdLine, AD_OFFERS,
+-    publishProblem, finalPostContent, slugify, parsePostJson, buildPostUserMessage, postsAllowedOf, POST_SYSTEM_PROMPT, text,
++    publishProblem, finalPostContent, slugify, parsePostJson, buildPostUserMessage, postsAllowedOf, POST_SYSTEM_PROMPT, text, buildReport, reportText,
+ } from './logic.js';
+ 
+ const CLAUDE_MODEL = process.env.VANESSA_MODEL || 'claude-haiku-4-5-20251001';
+@@ -92,11 +93,10 @@ export default async ({ req, res, log, error }) => {
+                 },
+             });
+         }
+-        if (action === 'reminder_stats') {
+-            // Chiffres globaux uniquement : jamais de nom, d'e-mail ni de contenu (engagement de la charte et de la Confidentialité).
++        // Chiffres globaux des rappels d'une campagne Premium : jamais de nom, d'e-mail ni de contenu.
++        const reminderStatsFor = async (c) => {
+             const INTS = process.env.COLLECTION_AD_INTERACTIONS;
+             if (!INTS) throw new UserError('Rappels non configurés (COLLECTION_AD_INTERACTIONS).');
+-            const c = await load(body.id);
+             let people = 0, consenting = 0, reminders = 0, replies = 0, cursor = null;
+             for (let page = 0; page < 20; page++) {          // jusqu'à 2 000 personnes
+                 const q = [Query.equal('campaignId', c.$id), Query.limit(100)];
+@@ -106,7 +106,25 @@ export default async ({ req, res, log, error }) => {
+                 if (rows.length < 100) break;
+                 cursor = rows[rows.length - 1].$id;
+             }
+-            return res.json({ success: true, stats: { people, consenting, reminders, replies } });
++            return { people, consenting, reminders, replies };
++        };
++
++        if (action === 'reminder_stats') {
++            return res.json({ success: true, stats: await reminderStatsFor(await load(body.id)) });
++        }
++
++        // Rapport destiné au client (la Console en tire un PDF et un résumé WhatsApp) : relu par l'équipe avant envoi.
++        if (action === 'report') {
++            const c = await load(body.id);
++            let posts = [];
++            if (STORIES && AD_OFFERS.includes(c.offer)) {
++                posts = (await databases.listDocuments(DB, STORIES, [Query.equal('campaignId', c.$id), Query.limit(50)]).catch(() => ({ documents: [] }))).documents
++                    .filter((p) => p.moderationStatus !== 'supprime');
++            }
++            let reminders = null;
++            if (c.offer === 'N' && process.env.COLLECTION_AD_INTERACTIONS) reminders = await reminderStatsFor(c).catch(() => null);
++            const report = buildReport({ campaign: c, posts, reminders, now });
++            return res.json({ success: true, report, text: reportText(report) });
+         }
+ 
+         if (action === 'get' || action === 'preview') {
+diff --git a/functions/manage-campaigns/test/logic.test.mjs b/functions/manage-campaigns/test/logic.test.mjs
+index 8748b3e..c04a2ec 100644
+--- a/functions/manage-campaigns/test/logic.test.mjs
++++ b/functions/manage-campaigns/test/logic.test.mjs
+@@ -140,3 +140,76 @@ test('R : champs d’annuaire nettoyés ; catégorie hors liste refusée', () =>
+     assert.deepEqual([e.refCategory, e.refCity, e.refQuartier, e.refPhone, e.refHours], ['manger', 'Cotonou', 'Cadjehoun', '01 97', '10h-22h']);
+     assert.equal('refCategory' in cleanEdits({ refCategory: 'pirate' }), false);
+ });
++
++// ───────── Rapport client ─────────
++import { buildReport, reportText, fmtDay } from '../src/logic.js';
++
++const camp2 = (o = {}) => ({ offer: 'M', approved: true, status: 'active', clientName: 'Chez Mama Africa', startsAt: '2026-12-27T23:00:00.000Z', endsAt: '2027-01-26T22:59:59.000Z', impressions: 1200, interactions: 85, postsPublished: 2, postsAllowed: 4, ...o });
++const posts = [
++    { title: 'Deuxième', createdAt: '2027-01-10T10:00:00Z', viewCount: 300, reactionsCount: 20, commentsCount: 4 },
++    { title: 'Première', createdAt: '2026-12-30T10:00:00Z', viewCount: 500, reactionsCount: 31, commentsCount: 9 },
++];
++const fig = (r, label) => r.figures.find((f) => f.label.startsWith(label))?.value;
++
++test('rapport : dates à l’heure du Bénin', () => {
++    assert.equal(fmtDay('2026-12-27T23:00:00.000Z'), '28/12/2026');
++    assert.equal(fmtDay('2027-01-26T22:59:59.000Z'), '26/01/2027');
++    assert.equal(fmtDay('n’importe quoi'), '');
++});
++test('rapport Standard : chiffres, publications triées par date et totalisées, statut provisoire', () => {
++    const r = buildReport({ campaign: camp2(), posts, now: new Date('2027-01-12T10:00:00Z') });
++    assert.equal(r.provisional, true);
++    assert.match(r.statusLine, /chiffres provisoires \(\d+ jours restants\)/);
++    assert.equal(fig(r, 'Affichages'), 1200);
++    assert.equal(fig(r, 'Personnes ayant réagi'), 85);
++    assert.equal(fig(r, 'Publications'), '2 sur 4 incluses');
++    assert.equal(fig(r, 'Vues'), 800);
++    assert.equal(fig(r, 'Réactions'), 51);
++    assert.equal(fig(r, 'Commentaires'), 13);
++    assert.deepEqual(r.posts.map((p) => p.title), ['Première', 'Deuxième']);
++    assert.equal(fig(r, 'Rappels'), undefined, 'pas de rappels hors offre Premium');
++});
++test('rapport : campagne terminée = bilan final ; annulée ; planifiée', () => {
++    assert.equal(buildReport({ campaign: camp2(), now: new Date('2027-02-05T00:00:00Z') }).statusLine, 'Campagne terminée : bilan final.');
++    assert.equal(buildReport({ campaign: camp2(), now: new Date('2027-02-05T00:00:00Z') }).provisional, false);
++    assert.match(buildReport({ campaign: camp2({ status: 'annulee' }), now: new Date('2027-01-05T00:00:00Z') }).statusLine, /annulée/);
++    assert.match(buildReport({ campaign: camp2(), now: new Date('2026-12-20T00:00:00Z') }).statusLine, /pas encore commencé/);
++});
++test('rapport Premium : rappels ajoutés, avec la mention du consentement', () => {
++    const r = buildReport({ campaign: camp2({ offer: 'N', postsAllowed: 8 }), reminders: { people: 40, consenting: 12, reminders: 17, replies: 5 }, now: new Date('2027-01-12T10:00:00Z') });
++    assert.equal(fig(r, 'Personnes ayant accepté'), 12);
++    assert.equal(fig(r, 'Rappels envoyés'), 17);
++    assert.equal(fig(r, 'Réponses après'), 5);
++    assert.ok(r.notes.some((n) => /accepté d’être rappelées/.test(n)));
++});
++test('rapport Référence locale : citations seulement', () => {
++    const r = buildReport({ campaign: camp2({ offer: 'R', impressions: 33, interactions: 0 }), now: new Date('2027-01-12T10:00:00Z') });
++    assert.deepEqual(r.figures, [{ label: 'Citations de votre entreprise par Vanessa', value: 33 }]);
++    assert.ok(r.notes.some((n) => /nomme votre entreprise/.test(n)));
++});
++test('rapport : jamais d’identité, toujours les réserves (estimations, confidentialité, pas de garantie)', () => {
++    const r = buildReport({ campaign: camp2({ userId: 'secret-user', email: 'a@b.c' }), posts: posts.map((p) => ({ ...p, authorId: 'x', userId: 'y' })), reminders: { people: 1, consenting: 1, reminders: 1, replies: 0, userIds: ['u1'] }, now: new Date('2027-01-12T10:00:00Z') });
++    const json = JSON.stringify(r);
++    for (const leak of ['secret-user', 'a@b.c', '"authorId"', '"userId"', '"userIds"', '"email"']) assert.ok(!json.includes(leak), `fuite : ${leak}`);
++    assert.ok(r.notes.some((n) => /estimations/.test(n)));
++    assert.ok(r.notes.some((n) => /ne communique pas l’identité/.test(n)));
++    assert.ok(r.notes.some((n) => /obligation de moyens/.test(n)));
++});
++test('rapport : valeurs absentes ou invalides = 0, jamais NaN', () => {
++    const r = buildReport({ campaign: camp2({ impressions: undefined, interactions: 'abc', postsPublished: null }), now: new Date('2027-01-12T10:00:00Z') });
++    assert.equal(fig(r, 'Affichages'), 0);
++    assert.equal(fig(r, 'Personnes ayant réagi'), 0);
++});
++test('rapport : jours calculés à l’heure du Bénin (indépendants de l’appareil)', () => {
++    const r = buildReport({ campaign: camp2(), posts, now: new Date('2027-01-12T23:30:00Z') });
++    assert.deepEqual([r.startDay, r.endDay, r.generatedDay], ['28/12/2026', '26/01/2027', '13/01/2027']);
++    assert.equal(r.posts[0].publishedDay, '30/12/2026');
++});
++
++test('résumé WhatsApp : titre, période, chiffres, réserve', () => {
++    const t = reportText(buildReport({ campaign: camp2(), posts, now: new Date('2027-01-12T10:00:00Z') }));
++    assert.match(t, /^📊 Rapport Vanessa — Chez Mama Africa/);
++    assert.match(t, /du 28\/12\/2026 au 26\/01\/2027/);
++    assert.match(t, /• Affichages de votre publicité dans les discussions : 1200/);
++    assert.match(t, /estimations, sans garantie de résultat/);
++});
+diff --git a/src/features/campaigns/campaignReportPdf.ts b/src/features/campaigns/campaignReportPdf.ts
+new file mode 100644
+index 0000000..fac7c10
+--- /dev/null
++++ b/src/features/campaigns/campaignReportPdf.ts
+@@ -0,0 +1,73 @@
++// src/features/campaigns/campaignReportPdf.ts — Vanessa
++// Rapport de campagne destiné au CLIENT, en PDF. Chiffres globaux uniquement : jamais d'identité ni de contenu de conversation.
++import { jsPDF } from 'jspdf';
++import { ASILLIA } from '@/features/subscriptions/config';
++import type { ClientReport } from './campaignService';
++
++// Les polices PDF standard ne connaissent pas certains signes typographiques : on les remplace.
++const clean = (s: string) =>
++    s.replace(/[\u2019\u2018]/g, "'").replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/[\u202F\u00A0]/g, ' ')
++        .replace(/\u2022/g, '-').replace(/\u0153/g, 'oe').replace(/\u0152/g, 'Oe').replace(/[^\x00-\xFF]/g, '');
++
++const slug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'client';
++
++export function buildReportPdf(r: ClientReport): { blob: Blob; fileName: string } {
++    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
++    const W = 210, H = 297, M = 18, TEXT_W = W - 2 * M;
++    let y = M;
++    const ensure = (h: number) => { if (y + h > H - 20) { doc.addPage(); y = M; } };
++    const write = (text: string, o: { size?: number; bold?: boolean; gap?: number; color?: number } = {}) => {
++        const { size = 10, bold = false, gap = 1.6, color = 30 } = o;
++        doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor(color);
++        const lh = size * 0.42;
++        for (const line of doc.splitTextToSize(clean(text), TEXT_W) as string[]) { ensure(lh); doc.text(line, M, y); y += lh; }
++        y += gap;
++    };
++
++    write('RAPPORT DE CAMPAGNE', { size: 16, bold: true, gap: 1 });
++    write('ASILLIA - Vanessa, assistante virtuelle béninoise', { size: 10, color: 90, gap: 4 });
++    write(r.clientName || 'Client', { size: 13, bold: true, gap: 1 });
++    write(`Offre ${r.offerLabel}   |   Du ${r.startDay} au ${r.endDay}`, { size: 10, color: 60, gap: 1 });
++    write(r.statusLine, { size: 10, bold: true, color: r.provisional ? 150 : 30, gap: 1 });
++    write(`Établi le ${r.generatedDay}`, { size: 9, color: 90, gap: 2 });
++    doc.setDrawColor(200); doc.line(M, y, W - M, y); y += 6;
++
++    write('Chiffres clés', { size: 12, bold: true, gap: 2 });
++    for (const f of r.figures) {
++        ensure(8);
++        doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(60);
++        const labelLines = doc.splitTextToSize(clean(f.label), TEXT_W - 45) as string[];
++        doc.text(labelLines, M, y);
++        doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(20);
++        doc.text(clean(String(f.value)), W - M, y, { align: 'right' });
++        y += Math.max(6.5, labelLines.length * 4.6);
++        doc.setDrawColor(235); doc.line(M, y - 3.2, W - M, y - 3.2);
++    }
++    y += 4;
++
++    if (r.posts.length > 0) {
++        ensure(24);
++        write('Publications dans l\'espace ragots', { size: 12, bold: true, gap: 2 });
++        const colX = [M, M + 95, M + 125, M + 150];
++        doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(30);
++        ['Publication', 'Vues', 'Réactions', 'Commentaires'].forEach((t, i) => doc.text(clean(t), colX[i], y));
++        y += 5;
++        doc.setFont('helvetica', 'normal');
++        for (const p of r.posts) {
++            ensure(6);
++            const title = clean(`${p.publishedDay} - ${p.title}`);
++            doc.text((doc.splitTextToSize(title, 90) as string[])[0], colX[0], y);
++            doc.text(String(p.views), colX[1], y); doc.text(String(p.reactions), colX[2], y); doc.text(String(p.comments), colX[3], y);
++            y += 5;
++        }
++        y += 4;
++    }
++
++    ensure(30);
++    write('Comment lire ces chiffres', { size: 11, bold: true, gap: 1.5 });
++    for (const n of r.notes) write(`- ${n}`, { size: 9, color: 70, gap: 1.2 });
++    y += 3;
++    write(`Une question sur ce rapport ? ${ASILLIA.contactEmail}`, { size: 9, color: 90, gap: 0 });
++
++    return { blob: doc.output('blob'), fileName: `rapport-vanessa-${slug(r.clientName)}-${new Date().toISOString().slice(0, 10)}.pdf` };
++}
+diff --git a/src/features/campaigns/campaignService.ts b/src/features/campaigns/campaignService.ts
+index 2aaa61e..1f4c12d 100644
+--- a/src/features/campaigns/campaignService.ts
++++ b/src/features/campaigns/campaignService.ts
+@@ -15,6 +15,12 @@ export interface Campaign {
+     refCategory: string; refCity: string; refQuartier: string; refAddress: string; refPhone: string; refHours: string;
+ }
+ export interface CampaignTotals { active: number; planned: number; drafts: number; endingSoon: number; impressions: number; interactions: number }
++export interface ClientReport {
++    clientName: string; offer: string; offerLabel: string; startsAt: string; endsAt: string; startDay: string; endDay: string; generatedDay: string; status: CampaignStatus; provisional: boolean; statusLine: string;
++    figures: { label: string; value: number | string }[];
++    posts: { title: string; publishedAt: string; publishedDay: string; views: number; reactions: number; comments: number }[];
++    notes: string[]; generatedAt: string;
++}
+ export interface ReminderStats { people: number; consenting: number; reminders: number; replies: number }
+ export interface CampaignEdits { adLine?: string; factSheet?: string; keywords?: string; tone?: string; adminNote?: string; clientName?: string; startDate?: string; postTitle?: string; postContent?: string; postsAllowed?: number;
+     refCategory?: string; refCity?: string; refQuartier?: string; refAddress?: string; refPhone?: string; refHours?: string }
+@@ -31,6 +37,7 @@ export const campaignService = {
+     pause: (id: string) => call<{ campaign: Campaign }>({ action: 'pause', id }),
+     resume: (id: string) => call<{ campaign: Campaign }>({ action: 'resume', id }),
+     cancel: (id: string) => call<{ campaign: Campaign }>({ action: 'cancel', id }),
++    report: (id: string) => call<{ report: ClientReport; text: string }>({ action: 'report', id }),
+     reminderStats: (id: string) => call<{ stats: ReminderStats }>({ action: 'reminder_stats', id }),
+     generatePost: (id: string, hint?: string) => call<{ campaign: Campaign }>({ action: 'generate_post', id, hint }),
+     publishPost: (id: string) => call<{ campaign: Campaign; storyId: string }>({ action: 'publish_post', id }),
+diff --git a/src/features/console/components/ConsoleCampaigns.tsx b/src/features/console/components/ConsoleCampaigns.tsx
+index cc93476..3350dc3 100644
+--- a/src/features/console/components/ConsoleCampaigns.tsx
++++ b/src/features/console/components/ConsoleCampaigns.tsx
+@@ -4,7 +4,8 @@
+ import { useCallback, useEffect, useMemo, useState } from 'react';
+ import { formatDate } from '@/features/subscriptions/config';
+ import { subscriptionService, type AdminRow } from '@/features/subscriptions/subscriptionService';
+-import { campaignService, type Campaign, type CampaignStatus, type CampaignTotals, type ReminderStats } from '@/features/campaigns/campaignService';
++import { campaignService, type Campaign, type CampaignStatus, type CampaignTotals, type ReminderStats, type ClientReport } from '@/features/campaigns/campaignService';
++import { buildReportPdf } from '@/features/campaigns/campaignReportPdf';
+ 
+ // Début de la campagne de lancement de Vanessa 2 (modifiable à chaque création).
+ const DEFAULT_START = '2026-12-28';
+@@ -127,6 +128,59 @@ function ReminderPanel({ campaign }: { campaign: Campaign }) {
+     );
+ }
+ 
++
++// ───────── Rapport pour le client : PDF + résumé WhatsApp, relus avant envoi ─────────
++function ReportPanel({ campaign }: { campaign: Campaign }) {
++    const [data, setData] = useState<{ report: ClientReport; text: string } | null>(null);
++    const [busy, setBusy] = useState(false);
++    const [error, setError] = useState<string | null>(null);
++    const [info, setInfo] = useState<string | null>(null);
++
++    const generate = async () => {
++        setBusy(true); setError(null); setInfo(null);
++        try { setData(await campaignService.report(campaign.id)); } catch (e: any) { setError(e.message || 'Rapport impossible.'); }
++        setBusy(false);
++    };
++    const download = () => {
++        if (!data) return;
++        const { blob, fileName } = buildReportPdf(data.report);
++        const url = URL.createObjectURL(blob);
++        const a = document.createElement('a');
++        a.href = url; a.download = fileName; a.click();
++        setTimeout(() => URL.revokeObjectURL(url), 1000);
++    };
++    const copy = async () => {
++        if (!data) return;
++        try { await navigator.clipboard.writeText(data.text); setInfo('Résumé copié : colle-le dans WhatsApp.'); }
++        catch { setError('Copie impossible sur cet appareil : sélectionne le texte ci-dessous.'); }
++    };
++
++    return (
++        <div className="space-y-3 rounded-2xl border border-gray-100 bg-white p-4">
++            <div>
++                <p className="text-sm font-bold text-gray-800">Rapport pour le client</p>
++                <p className="text-xs text-gray-400">Chiffres globaux seulement, jamais de noms. Relis-le avant de l’envoyer : en cours de campagne, les chiffres sont provisoires.</p>
++            </div>
++            {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
++            {info && <p className="rounded-xl bg-green-50 p-3 text-xs text-green-700">{info}</p>}
++            <button disabled={busy} onClick={generate} className={btnGhost}>{busy ? 'Calcul…' : (data ? 'Actualiser le rapport' : 'Préparer le rapport')}</button>
++            {data && (
++                <div className="space-y-3">
++                    <p className="text-xs font-semibold text-gray-600">{data.report.statusLine}</p>
++                    <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
++                        {data.report.figures.map((f) => <Stat key={f.label} label={f.label} value={f.value} />)}
++                    </div>
++                    <textarea readOnly value={data.text} rows={Math.min(14, data.text.split('\n').length + 1)} aria-label="Résumé à envoyer par WhatsApp" className={`${field} font-mono text-xs`} />
++                    <div className="flex flex-wrap gap-2">
++                        <button onClick={download} className={btnPrimary}>Télécharger le PDF</button>
++                        <button onClick={copy} className={btnGhost}>Copier le résumé WhatsApp</button>
++                    </div>
++                </div>
++            )}
++        </div>
++    );
++}
++
+ // ───────── Fiche d'une campagne ─────────
+ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: () => void; onChanged: (c: Campaign) => void }) {
+     const [adLine, setAdLine] = useState(campaign.adLine);
+@@ -263,6 +317,7 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
+ 
+             {campaign.approved && <PostPanel campaign={campaign} onChanged={onChanged} />}
+             {campaign.approved && <ReminderPanel campaign={campaign} />}
++            {campaign.approved && <ReportPanel campaign={campaign} />}
+ 
+             {campaign.status !== 'annulee' && (
+                 <div className="rounded-2xl border border-red-100 bg-white p-4">

@@ -19,11 +19,12 @@ export default async ({ res, log, error }) => {
     const DB = process.env.DATABASE_ID;
     const CAMPAIGNS = process.env.COLLECTION_AD_CAMPAIGNS;
     const EVENTS = process.env.COLLECTION_APP_EVENTS;
+    const INTERACTIONS = process.env.COLLECTION_AD_INTERACTIONS; // purge des données de rappel (facultatif)
     const STORIES = process.env.COLLECTION_STORIES; // pour masquer les publications sponsorisées d'une campagne terminée (facultatif)
     if (!DB || !CAMPAIGNS) return res.json({ success: false, error: 'Configuration incomplète.' });
 
     const now = new Date();
-    const stats = { expired: 0, activated: 0, warned: 0, postsHidden: 0 };
+    const stats = { expired: 0, activated: 0, warned: 0, postsHidden: 0, purged: 0 };
     try {
         const docs = (await databases.listDocuments(DB, CAMPAIGNS, [Query.equal('approved', true), Query.notEqual('status', 'expiree'), Query.limit(200)])).documents;
         for (const c of docs) {
@@ -55,7 +56,20 @@ export default async ({ res, log, error }) => {
                 }
             } catch (e) { error(`Campagne ${c.$id} : ${e.message}`); }
         }
-        log(`ads-lifecycle : ${stats.activated} démarrée(s), ${stats.expired} terminée(s), ${stats.warned} alerte(s) de fin proche, ${stats.postsHidden} publication(s) masquée(s).`);
+        // Données de rappel : supprimées 30 jours après la fin de la campagne (purgeAfter), sauf si la campagne a été prolongée entre-temps.
+        if (INTERACTIONS) {
+            const old = await databases.listDocuments(DB, INTERACTIONS, [Query.lessThanEqual('purgeAfter', now.toISOString()), Query.limit(100)]);
+            for (const r of old.documents) {
+                const camp = await databases.getDocument(DB, CAMPAIGNS, r.campaignId).catch(() => null);
+                if (camp && Date.parse(camp.endsAt) + 30 * DAY > now.getTime()) {
+                    await databases.updateDocument(DB, INTERACTIONS, r.$id, { purgeAfter: new Date(Date.parse(camp.endsAt) + 30 * DAY).toISOString() });
+                    continue;
+                }
+                await databases.deleteDocument(DB, INTERACTIONS, r.$id);
+                stats.purged++;
+            }
+        }
+        log(`ads-lifecycle : ${stats.activated} démarrée(s), ${stats.expired} terminée(s), ${stats.warned} alerte(s) de fin proche, ${stats.postsHidden} publication(s) masquée(s), ${stats.purged} donnée(s) de rappel purgée(s).`);
         return res.json({ success: true, ...stats });
     } catch (e) {
         error(`ads-lifecycle : ${e.message}`);

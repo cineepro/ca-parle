@@ -8,7 +8,7 @@
 import { ASILLIA, CAMPAIGN, REFUND_POLICY, formatDate, formatFcfa, getOffer, MIN_INSTALLMENT } from './config';
 import type { SubscriptionView } from './subscriptionService';
 
-export const CHARTER_VERSION = '1.0';
+export const CHARTER_VERSION = '1.1';
 
 export interface CharterSection { title: string; paragraphs: string[]; }
 
@@ -31,7 +31,7 @@ export function buildCharter(sub: SubscriptionView | null): CharterSection[] {
             'Le Client choisit l’une des offres suivantes, détaillées sur la page de souscription :',
             '• M — Standard mensuel : 85 000 FCFA, publicité dans les messages de Vanessa et publications dans l’Espace Ragots pendant un mois.',
             '• M’ — Standard hebdomadaire : 25 000 FCFA, même dispositif sur une semaine.',
-            '• N — Premium mensuel : 150 000 FCFA, offre Standard plus le mécanisme de rappel (dans la discussion et par e-mail).',
+            '• N — Premium mensuel : 150 000 FCFA, offre Standard plus le mécanisme de rappel (dans la discussion et par e-mail) pour les personnes qui ont interagi avec la publicité et accepté d’être rappelées.',
             '• R — Référence locale : 5 000 FCFA par mois, présentation de l’entreprise à Vanessa pour qu’elle la recommande selon le lieu.',
         ];
 
@@ -82,7 +82,7 @@ export function buildCharter(sub: SubscriptionView | null): CharterSection[] {
             paragraphs: [
                 '• Diffuser la publicité du Client selon l’offre souscrite et pendant la durée prévue.',
                 '• Présenter le produit du Client avec les informations fournies, sans en dénaturer le sens.',
-                '• Pour l’offre Premium : assurer le mécanisme de rappel décrit à l’article 3.',
+                '• Pour l’offre Premium : assurer le mécanisme de rappel décrit à l’article 3, aux personnes qui ont accepté d’être rappelées (2 rappels au maximum par personne ; chacune peut l’arrêter à tout moment).',
                 '• Fournir au Client un lien de suivi de sa souscription et répondre à ses demandes.',
                 'ASILLIA est tenue à une obligation de moyens : elle s’engage à diffuser et à promouvoir, mais ne garantit ni le nombre de personnes atteintes, ni un volume de ventes, ni un résultat commercial particulier.',
             ],

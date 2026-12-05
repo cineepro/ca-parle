@@ -61,6 +61,7 @@ await str(C, 'approvedBy', 36);
 await str(C, 'startsAt', 40);               // ISO UTC
 await str(C, 'endsAt', 40);                 // ISO UTC — vérifié à chaque message : une campagne finie ne s'affiche plus
 await int(C, 'impressions');                // nombre d'affichages (approximatif)
+await int(C, 'interactions');               // personnes qui ont réagi à la pub / parlé du client (approximatif)
 await str(C, 'lastShownAt', 40);            // sert à l'équité entre clients
 await str(C, 'endWarnedAt', 40);            // alerte « fin proche » déjà émise
 await str(C, 'adminNote', 1000);
@@ -70,6 +71,13 @@ await str(C, 'postContent', 900);
 await int(C, 'postsPublished');             // publications déjà parties
 await int(C, 'postsAllowed', 100, 0);       // quota de l'offre (voir POSTS_ALLOWED dans manage-campaigns/src/logic.js)
 await str(C, 'lastPostAt', 40);
+// Annuaire local (offre R « référence locale ») — mêmes campagnes, champs en plus pour la fiche de l'entreprise
+await str(C, 'refCategory', 20);            // manger | services | shopping | sante | autre
+await str(C, 'refCity', 60);
+await str(C, 'refQuartier', 80);
+await str(C, 'refAddress', 200);
+await str(C, 'refPhone', 40);
+await str(C, 'refHours', 120);
 await str(C, 'createdAt', 40, true);
 await str(C, 'updatedAt', 40);
 
@@ -78,6 +86,7 @@ await wait(10000);
 
 await index(C, 'subscriptionId_unique', 'unique', ['subscriptionId']);
 await index(C, 'approved', 'key', ['approved']);
+await index(C, 'offer', 'key', ['offer']);   // nécessaire : les pubs (M, MH, N) et l'annuaire (R) sont chargés séparément
 await index(C, 'endsAt', 'key', ['endsAt']);
 await index(C, 'status', 'key', ['status']);
 await index(C, 'createdAt', 'key', ['createdAt'], ['DESC']);

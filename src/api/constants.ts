@@ -104,4 +104,7 @@ export const FUNCTIONS = {
 
     // Campagnes publicitaires (Console)
     MANAGE_CAMPAIGNS: import.meta.env.VITE_APPWRITE_FUNCTION_MANAGE_CAMPAIGNS || '',
+
+    // Rappels sur les publicités (réglage du profil + lien « Se désabonner » des e-mails)
+    AD_REMINDER_SETTINGS: import.meta.env.VITE_APPWRITE_FUNCTION_AD_REMINDER_SETTINGS || '',
 } as const;

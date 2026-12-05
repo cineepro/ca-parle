@@ -54,7 +54,7 @@ test('approbation : souscription soldée + ligne écrite + dates + offre à PUB'
     assert.match(approvalProblem(ok, { status: 'en_attente' }), /payée/);
     assert.match(approvalProblem({ ...ok, adLine: '' }, { status: 'complete' }), /ligne de pub/);
     assert.match(approvalProblem({ ...ok, startsAt: '' }, { status: 'complete' }), /date de début/);
-    assert.match(approvalProblem({ ...ok, offer: 'R' }, { status: 'complete' }), /n’affiche pas/);
+    assert.match(approvalProblem({ ...ok, offer: 'Z' }, { status: 'complete' }), /Offre inconnue/);
 });
 
 // ───────── Publications sponsorisées ─────────
@@ -104,4 +104,112 @@ test('édition : titre, texte et quota de publications nettoyés', () => {
     assert.equal(e.postTitle, 'Titre long');
     assert.equal(e.postsAllowed, 3);
     assert.equal('postsAllowed' in cleanEdits({ postsAllowed: 99 }), false);
+});
+
+// ───────── Annuaire local (offre R) ─────────
+import { guessRefCategory } from '../src/logic.js';
+
+const refOk = { offer: 'R', clientName: 'Maquis Chez Mama', refCategory: 'manger', refCity: 'Cotonou', adLine: 'Poulet braisé', startsAt: 'a', endsAt: 'b' };
+test('R : approbation exige nom, catégorie, ville, présentation, dates et paiement soldé', () => {
+    assert.equal(approvalProblem(refOk, { status: 'complete' }), null);
+    assert.match(approvalProblem({ ...refOk, refCategory: '' }, { status: 'complete' }), /catégorie/);
+    assert.match(approvalProblem({ ...refOk, refCity: ' ' }, { status: 'complete' }), /ville/);
+    assert.match(approvalProblem({ ...refOk, adLine: '', factSheet: '' }, { status: 'complete' }), /présentation/);
+    assert.equal(approvalProblem({ ...refOk, adLine: '', factSheet: 'Menu : poulet' }, { status: 'complete' }), null);
+    assert.match(approvalProblem(refOk, { status: 'en_attente' }), /payée/);
+    assert.match(approvalProblem({ ...refOk, startsAt: '' }, { status: 'complete' }), /date de début/);
+});
+test('R : le brouillon reprend ville, adresse, téléphone et devine la catégorie', () => {
+    const d = draftFromSubscription({ $id: 's9', offer: 'R', businessName: 'Salon Belle', activity: 'Salon de coiffure', products: 'Tresses, coupes', city: 'Cotonou', address: 'Fidjrossè', phone: '0196000000' });
+    assert.equal(d.refCategory, 'services');
+    assert.equal(d.refCity, 'Cotonou');
+    assert.equal(d.refAddress, 'Fidjrossè');
+    assert.equal(d.refPhone, '0196000000');
+    assert.equal(d.adLine, 'Tresses, coupes');
+    assert.equal(draftFromSubscription({ $id: 's', offer: 'M', businessName: 'X' }).refCategory, undefined, 'pas de champs d’annuaire pour les offres à pub');
+});
+test('catégorie devinée', () => {
+    assert.equal(guessRefCategory('Restaurant / maquis'), 'manger');
+    assert.equal(guessRefCategory('Pharmacie'), 'sante');
+    assert.equal(guessRefCategory('Boutique de vêtements'), 'shopping');
+    assert.equal(guessRefCategory('Garage automobile'), 'services');
+    assert.equal(guessRefCategory('Autre chose'), 'autre');
+});
+test('R : champs d’annuaire nettoyés ; catégorie hors liste refusée', () => {
+    const e = cleanEdits({ refCategory: 'manger', refCity: ' Cotonou ', refQuartier: 'Cadjehoun', refPhone: '01 97', refHours: '10h-22h' });
+    assert.deepEqual([e.refCategory, e.refCity, e.refQuartier, e.refPhone, e.refHours], ['manger', 'Cotonou', 'Cadjehoun', '01 97', '10h-22h']);
+    assert.equal('refCategory' in cleanEdits({ refCategory: 'pirate' }), false);
+});
+
+// ───────── Rapport client ─────────
+import { buildReport, reportText, fmtDay } from '../src/logic.js';
+
+const camp2 = (o = {}) => ({ offer: 'M', approved: true, status: 'active', clientName: 'Chez Mama Africa', startsAt: '2026-12-27T23:00:00.000Z', endsAt: '2027-01-26T22:59:59.000Z', impressions: 1200, interactions: 85, postsPublished: 2, postsAllowed: 4, ...o });
+const posts = [
+    { title: 'Deuxième', createdAt: '2027-01-10T10:00:00Z', viewCount: 300, reactionsCount: 20, commentsCount: 4 },
+    { title: 'Première', createdAt: '2026-12-30T10:00:00Z', viewCount: 500, reactionsCount: 31, commentsCount: 9 },
+];
+const fig = (r, label) => r.figures.find((f) => f.label.startsWith(label))?.value;
+
+test('rapport : dates à l’heure du Bénin', () => {
+    assert.equal(fmtDay('2026-12-27T23:00:00.000Z'), '28/12/2026');
+    assert.equal(fmtDay('2027-01-26T22:59:59.000Z'), '26/01/2027');
+    assert.equal(fmtDay('n’importe quoi'), '');
+});
+test('rapport Standard : chiffres, publications triées par date et totalisées, statut provisoire', () => {
+    const r = buildReport({ campaign: camp2(), posts, now: new Date('2027-01-12T10:00:00Z') });
+    assert.equal(r.provisional, true);
+    assert.match(r.statusLine, /chiffres provisoires \(\d+ jours restants\)/);
+    assert.equal(fig(r, 'Affichages'), 1200);
+    assert.equal(fig(r, 'Personnes ayant réagi'), 85);
+    assert.equal(fig(r, 'Publications'), '2 sur 4 incluses');
+    assert.equal(fig(r, 'Vues'), 800);
+    assert.equal(fig(r, 'Réactions'), 51);
+    assert.equal(fig(r, 'Commentaires'), 13);
+    assert.deepEqual(r.posts.map((p) => p.title), ['Première', 'Deuxième']);
+    assert.equal(fig(r, 'Rappels'), undefined, 'pas de rappels hors offre Premium');
+});
+test('rapport : campagne terminée = bilan final ; annulée ; planifiée', () => {
+    assert.equal(buildReport({ campaign: camp2(), now: new Date('2027-02-05T00:00:00Z') }).statusLine, 'Campagne terminée : bilan final.');
+    assert.equal(buildReport({ campaign: camp2(), now: new Date('2027-02-05T00:00:00Z') }).provisional, false);
+    assert.match(buildReport({ campaign: camp2({ status: 'annulee' }), now: new Date('2027-01-05T00:00:00Z') }).statusLine, /annulée/);
+    assert.match(buildReport({ campaign: camp2(), now: new Date('2026-12-20T00:00:00Z') }).statusLine, /pas encore commencé/);
+});
+test('rapport Premium : rappels ajoutés, avec la mention du consentement', () => {
+    const r = buildReport({ campaign: camp2({ offer: 'N', postsAllowed: 8 }), reminders: { people: 40, consenting: 12, reminders: 17, replies: 5 }, now: new Date('2027-01-12T10:00:00Z') });
+    assert.equal(fig(r, 'Personnes ayant accepté'), 12);
+    assert.equal(fig(r, 'Rappels envoyés'), 17);
+    assert.equal(fig(r, 'Réponses après'), 5);
+    assert.ok(r.notes.some((n) => /accepté d’être rappelées/.test(n)));
+});
+test('rapport Référence locale : citations seulement', () => {
+    const r = buildReport({ campaign: camp2({ offer: 'R', impressions: 33, interactions: 0 }), now: new Date('2027-01-12T10:00:00Z') });
+    assert.deepEqual(r.figures, [{ label: 'Citations de votre entreprise par Vanessa', value: 33 }]);
+    assert.ok(r.notes.some((n) => /nomme votre entreprise/.test(n)));
+});
+test('rapport : jamais d’identité, toujours les réserves (estimations, confidentialité, pas de garantie)', () => {
+    const r = buildReport({ campaign: camp2({ userId: 'secret-user', email: 'a@b.c' }), posts: posts.map((p) => ({ ...p, authorId: 'x', userId: 'y' })), reminders: { people: 1, consenting: 1, reminders: 1, replies: 0, userIds: ['u1'] }, now: new Date('2027-01-12T10:00:00Z') });
+    const json = JSON.stringify(r);
+    for (const leak of ['secret-user', 'a@b.c', '"authorId"', '"userId"', '"userIds"', '"email"']) assert.ok(!json.includes(leak), `fuite : ${leak}`);
+    assert.ok(r.notes.some((n) => /estimations/.test(n)));
+    assert.ok(r.notes.some((n) => /ne communique pas l’identité/.test(n)));
+    assert.ok(r.notes.some((n) => /obligation de moyens/.test(n)));
+});
+test('rapport : valeurs absentes ou invalides = 0, jamais NaN', () => {
+    const r = buildReport({ campaign: camp2({ impressions: undefined, interactions: 'abc', postsPublished: null }), now: new Date('2027-01-12T10:00:00Z') });
+    assert.equal(fig(r, 'Affichages'), 0);
+    assert.equal(fig(r, 'Personnes ayant réagi'), 0);
+});
+test('rapport : jours calculés à l’heure du Bénin (indépendants de l’appareil)', () => {
+    const r = buildReport({ campaign: camp2(), posts, now: new Date('2027-01-12T23:30:00Z') });
+    assert.deepEqual([r.startDay, r.endDay, r.generatedDay], ['28/12/2026', '26/01/2027', '13/01/2027']);
+    assert.equal(r.posts[0].publishedDay, '30/12/2026');
+});
+
+test('résumé WhatsApp : titre, période, chiffres, réserve', () => {
+    const t = reportText(buildReport({ campaign: camp2(), posts, now: new Date('2027-01-12T10:00:00Z') }));
+    assert.match(t, /^📊 Rapport Vanessa — Chez Mama Africa/);
+    assert.match(t, /du 28\/12\/2026 au 26\/01\/2027/);
+    assert.match(t, /• Affichages de votre publicité dans les discussions : 1200/);
+    assert.match(t, /estimations, sans garantie de résultat/);
 });

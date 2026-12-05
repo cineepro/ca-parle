@@ -101,6 +101,7 @@ export async function loadCampaigns({ databases, DATABASE_ID, COLLECTION_AD_CAMP
     try {
         const { Query } = await import('node-appwrite'); // import tardif : le reste du fichier se teste sans dépendance
         const res = await databases.listDocuments(DATABASE_ID, COLLECTION_AD_CAMPAIGNS, [
+            Query.equal('offer', AD_OFFERS), // les fiches d'annuaire (offre R) ne sont pas des pubs
             Query.equal('approved', true),
             Query.greaterThanEqual('endsAt', now.toISOString()), // déjà expirées : jamais chargées
             Query.limit(100),
@@ -150,6 +151,16 @@ export async function maybeAttachAd({ reply, skip = false, sensitive = false, hi
     } catch (err) {
         log(`⚠️ Moteur publicitaire en échec (la réponse part sans pub) : ${err.message}`);
         return { reply: clean, campaign: null };
+    }
+}
+
+/** Compte une interaction (la personne s'est réellement engagée sur le client). Approximatif, jamais bloquant. */
+export async function recordInteraction({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign, log = () => {} }) {
+    try {
+        const fresh = await databases.getDocument(DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign.$id);
+        await databases.updateDocument(DATABASE_ID, COLLECTION_AD_CAMPAIGNS, campaign.$id, { interactions: (fresh.interactions || 0) + 1 });
+    } catch (err) {
+        log(`⚠️ Interaction non enregistrée (sans effet sur la réponse) : ${err.message}`);
     }
 }
 

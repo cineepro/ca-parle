@@ -5,7 +5,8 @@
 export const OFFER_DAYS = { M: 30, MH: 7, N: 30, R: 30 };
 export const AD_OFFERS = ['M', 'MH', 'N']; // offres qui affichent « PUB : » dans le chat (R = référence locale, phase 2)
 export const BENIN_UTC_OFFSET = '+01:00';  // Bénin : UTC+1, pas d'heure d'été
-export const LIMITS = { adLine: 300, factSheet: 3000, keywords: 300, tone: 300, adminNote: 1000, clientName: 120, postTitle: 120, postContent: 900 };
+export const LIMITS = { adLine: 300, factSheet: 3000, keywords: 300, tone: 300, adminNote: 1000, clientName: 120, postTitle: 120, postContent: 900, refCity: 60, refQuartier: 80, refAddress: 200, refPhone: 40, refHours: 120 };
+export const REF_CATEGORIES = ['manger', 'services', 'shopping', 'sante', 'autre'];
 
 /**
  * Nombre de publications sponsorisées (espace ragots) incluses par offre. ⚠️ VALEURS PAR DÉFAUT À TOI DE FIXER :
@@ -56,6 +57,16 @@ export const daysLeft = (c, now = new Date()) => {
     return Number.isFinite(end) ? Math.ceil((end - now.getTime()) / 86400000) : null;
 };
 
+/** Devine la catégorie d'annuaire d'après l'activité déclarée (à corriger dans la Console si besoin). */
+export function guessRefCategory(activity = '') {
+    const t = String(activity).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (/(restaur|maquis|traiteur|boulang|patisser|buvette|snack|bar\b|cuisine|aliment|boisson|glace)/.test(t)) return 'manger';
+    if (/(pharmac|clinique|hopital|sante|medic|dentiste|laborat|optique)/.test(t)) return 'sante';
+    if (/(boutique|magasin|vetement|mode|chaussure|cosmet|bijou|tissu|pagne|marche|vente)/.test(t)) return 'shopping';
+    if (/(coiff|salon|couture|tailleur|garage|mecan|plomb|electric|pressing|imprim|cyber|photo|repar|nettoy|esthet|service)/.test(t)) return 'services';
+    return 'autre';
+}
+
 /** Pré-remplit une campagne brouillon à partir d'une souscription déjà collectée. */
 export function draftFromSubscription(sub) {
     const facts = [
@@ -77,6 +88,14 @@ export function draftFromSubscription(sub) {
         tone: '',
         postsAllowed: POSTS_ALLOWED[sub.offer] ?? 0,
         postsPublished: 0,
+        // Fiche d'annuaire (offre R) : reprise de ce que le client a rempli, à compléter/corriger dans la Console
+        ...(sub.offer === 'R' ? {
+            refCategory: guessRefCategory(sub.activity),
+            refCity: text(sub.city, LIMITS.refCity),
+            refAddress: text(sub.address, LIMITS.refAddress),
+            refPhone: text(sub.phone, LIMITS.refPhone),
+            adLine: text(sub.products || sub.activity, LIMITS.adLine),
+        } : {}),
     };
 }
 
@@ -88,6 +107,12 @@ export function cleanEdits(body) {
     if ('keywords' in body) out.keywords = text(body.keywords, LIMITS.keywords).toLowerCase();
     if ('tone' in body) out.tone = text(body.tone, LIMITS.tone);
     if ('adminNote' in body) out.adminNote = longText(body.adminNote, LIMITS.adminNote);
+    if ('refCategory' in body && REF_CATEGORIES.includes(body.refCategory)) out.refCategory = body.refCategory;
+    if ('refCity' in body) out.refCity = text(body.refCity, LIMITS.refCity);
+    if ('refQuartier' in body) out.refQuartier = text(body.refQuartier, LIMITS.refQuartier);
+    if ('refAddress' in body) out.refAddress = text(body.refAddress, LIMITS.refAddress);
+    if ('refPhone' in body) out.refPhone = text(body.refPhone, LIMITS.refPhone);
+    if ('refHours' in body) out.refHours = text(body.refHours, LIMITS.refHours);
     if ('postTitle' in body) out.postTitle = text(body.postTitle, LIMITS.postTitle);
     if ('postContent' in body) out.postContent = longText(body.postContent, LIMITS.postContent);
     if ('postsAllowed' in body) {
@@ -98,10 +123,17 @@ export function cleanEdits(body) {
     return out;
 }
 
-/** Une campagne peut-elle être approuvée ? (souscription soldée + ligne de pub écrite) */
+/** Une campagne peut-elle être approuvée ? (souscription soldée + contenu minimal selon l'offre) */
 export function approvalProblem(campaign, sub) {
-    if (!AD_OFFERS.includes(campaign.offer)) return 'Cette offre n’affiche pas de « PUB : » dans le chat.';
-    if (!cleanAdLine(campaign.adLine)) return 'Écris d’abord la ligne de pub.';
+    if (campaign.offer === 'R') {
+        if (!String(campaign.clientName || '').trim()) return 'Le nom de l’entreprise est vide.';
+        if (!REF_CATEGORIES.includes(campaign.refCategory)) return 'Choisis la catégorie de l’entreprise.';
+        if (!String(campaign.refCity || '').trim()) return 'Indique la ville de l’entreprise : sans elle, Vanessa ne peut pas la proposer au bon endroit.';
+        if (!cleanAdLine(campaign.adLine) && !String(campaign.factSheet || '').trim()) return 'Écris une courte présentation de l’entreprise.';
+    } else {
+        if (!AD_OFFERS.includes(campaign.offer)) return 'Offre inconnue.';
+        if (!cleanAdLine(campaign.adLine)) return 'Écris d’abord la ligne de pub.';
+    }
     if (!campaign.startsAt || !campaign.endsAt) return 'Choisis d’abord la date de début.';
     if (!sub || sub.status !== 'complete') return 'La souscription n’est pas entièrement payée.';
     return null;
@@ -164,4 +196,86 @@ export function parsePostJson(raw) {
         const content = longText(j.content, LIMITS.postContent);
         return title && content ? { title, content } : null;
     } catch { return null; }
+}
+
+// ───────── Rapport client ─────────
+export const OFFER_LABELS = { M: 'Standard mensuel', MH: 'Standard hebdomadaire', N: 'Premium mensuel', R: 'Référence locale' };
+
+const nb = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+/** Jour béninois d'un instant ISO, au format JJ/MM/AAAA. */
+export const fmtDay = (iso) => {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return '';
+    const [y, m, d] = new Date(t + 3600000).toISOString().slice(0, 10).split('-');
+    return `${d}/${m}/${y}`;
+};
+
+/**
+ * Rapport destiné au CLIENT : chiffres globaux uniquement, jamais une identité, jamais un contenu de conversation.
+ *  - posts : publications sponsorisées de la campagne [{ title, createdAt, viewCount, reactionsCount, commentsCount }]
+ *  - reminders : { people, consenting, reminders, replies } (offre N) ou null
+ */
+export function buildReport({ campaign: c, posts = [], reminders = null, now = new Date() }) {
+    const status = displayStatus(c, now);
+    const finished = status === 'expiree' || status === 'annulee';
+    const left = daysLeft(c, now);
+    const figures = [];
+
+    if (c.offer === 'R') {
+        figures.push({ label: 'Citations de votre entreprise par Vanessa', value: nb(c.impressions) });
+    } else {
+        figures.push({ label: 'Affichages de votre publicité dans les discussions', value: nb(c.impressions) });
+        figures.push({ label: 'Personnes ayant réagi ou posé une question', value: nb(c.interactions) });
+        const allowed = postsAllowedOf(c);
+        if (allowed > 0 || posts.length > 0) {
+            figures.push({ label: 'Publications dans l’espace ragots', value: `${nb(c.postsPublished)} sur ${allowed} incluses` });
+            if (posts.length > 0) {
+                figures.push({ label: 'Vues de ces publications', value: posts.reduce((n, p) => n + nb(p.viewCount), 0) });
+                figures.push({ label: 'Réactions', value: posts.reduce((n, p) => n + nb(p.reactionsCount), 0) });
+                figures.push({ label: 'Commentaires', value: posts.reduce((n, p) => n + nb(p.commentsCount), 0) });
+            }
+        }
+        if (c.offer === 'N' && reminders) {
+            figures.push({ label: 'Personnes ayant accepté d’être rappelées', value: nb(reminders.consenting) });
+            figures.push({ label: 'Rappels envoyés', value: nb(reminders.reminders) });
+            figures.push({ label: 'Réponses après un rappel', value: nb(reminders.replies) });
+        }
+    }
+
+    const notes = [
+        'Les affichages et les interactions sont des estimations : ils comptent ce qui a réellement été affiché ou cité dans les discussions, et la détection des réactions repose sur des mots.',
+        'ASILLIA ne communique pas l’identité des personnes qui ont discuté de votre publicité ni le contenu de leurs discussions (voir la charte de partenariat).',
+        ...(c.offer === 'N' ? ['Les rappels ne sont envoyés qu’aux personnes qui ont accepté d’être rappelées, et chacune peut les arrêter à tout moment.'] : []),
+        ...(c.offer === 'R' ? ['Une citation est comptée quand Vanessa nomme votre entreprise en réponse à une personne qui cherche ce que vous proposez.'] : []),
+        'Ces chiffres informent sur la diffusion ; ils ne constituent pas une garantie de résultat (obligation de moyens).',
+    ];
+
+    return {
+        clientName: c.clientName || '', offer: c.offer, offerLabel: OFFER_LABELS[c.offer] || c.offer,
+        startsAt: c.startsAt || '', endsAt: c.endsAt || '', startDay: fmtDay(c.startsAt), endDay: fmtDay(c.endsAt), generatedDay: fmtDay(now.toISOString()),
+        status, provisional: !finished,
+        statusLine: finished
+            ? (status === 'annulee' ? 'Campagne annulée : bilan à la date d’arrêt.' : 'Campagne terminée : bilan final.')
+            : status === 'planifiee' ? 'Campagne planifiée : elle n’a pas encore commencé.'
+            : `Campagne en cours : chiffres provisoires${left !== null && left > 0 ? ` (${plural(left, 'jour')} restant${left > 1 ? 's' : ''})` : ''}.`,
+        figures,
+        posts: posts.slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).map((p) => ({
+            title: String(p.title || '').slice(0, 120), publishedAt: p.createdAt || '', publishedDay: fmtDay(p.createdAt), views: nb(p.viewCount), reactions: nb(p.reactionsCount), comments: nb(p.commentsCount),
+        })),
+        notes, generatedAt: now.toISOString(),
+    };
+}
+
+/** Résumé court, prêt à coller dans WhatsApp. */
+export function reportText(r) {
+    const lines = [
+        `📊 Rapport Vanessa — ${r.clientName}`,
+        `Offre ${r.offerLabel} · du ${r.startDay} au ${r.endDay}`,
+        r.statusLine, '',
+        ...r.figures.map((f) => `• ${f.label} : ${f.value}`), '',
+        'Ces chiffres sont des estimations, sans garantie de résultat. Le détail est dans le rapport PDF.',
+        '— ASILLIA / Vanessa',
+    ];
+    return lines.join('\n');
 }

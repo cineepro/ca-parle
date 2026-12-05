@@ -4,11 +4,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatDate } from '@/features/subscriptions/config';
 import { subscriptionService, type AdminRow } from '@/features/subscriptions/subscriptionService';
-import { campaignService, type Campaign, type CampaignStatus, type CampaignTotals } from '@/features/campaigns/campaignService';
+import { campaignService, type Campaign, type CampaignStatus, type CampaignTotals, type ReminderStats, type ClientReport } from '@/features/campaigns/campaignService';
+import { buildReportPdf } from '@/features/campaigns/campaignReportPdf';
 
 // Début de la campagne de lancement de Vanessa 2 (modifiable à chaque création).
 const DEFAULT_START = '2026-12-28';
-const AD_OFFERS = ['M', 'MH', 'N'];
+const AD_OFFERS = ['M', 'MH', 'N'];          // offres qui affichent « PUB : » dans le chat
+const CAMPAIGN_OFFERS = [...AD_OFFERS, 'R'];   // R = annuaire local : même cycle de vie, autre usage
+const REF_CATEGORIES: Record<string, string> = { manger: 'Manger', services: 'Services', shopping: 'Shopping', sante: 'Santé', autre: 'Autre' };
 const LINE_MAX = 300;
 
 const STATUS: Record<CampaignStatus, { label: string; cls: string }> = {
@@ -99,6 +102,85 @@ function PostPanel({ campaign, onChanged }: { campaign: Campaign; onChanged: (c:
     );
 }
 
+
+// ───────── Rappels Premium (offre N) : chiffres globaux, jamais d'identité ─────────
+function ReminderPanel({ campaign }: { campaign: Campaign }) {
+    const [stats, setStats] = useState<ReminderStats | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    useEffect(() => {
+        campaignService.reminderStats(campaign.id).then((r) => setStats(r.stats)).catch((e) => setError(e.message || 'Chiffres indisponibles.'));
+    }, [campaign.id]);
+    if (campaign.offer !== 'N') return null;
+    return (
+        <div className="space-y-2 rounded-2xl border border-gray-100 bg-white p-4">
+            <p className="text-sm font-bold text-gray-800">Rappels Premium</p>
+            <p className="text-xs text-gray-400">Seules les personnes qui ont dit « oui » à Vanessa sont rappelées (2 rappels au maximum). Tu vois des chiffres, jamais des noms : c’est ce que promettent la charte et la page Confidentialité.</p>
+            {error && <p className="text-xs text-amber-600">{error}</p>}
+            {stats && (
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                    <Stat label="Ont réagi à la pub" value={stats.people} />
+                    <Stat label="Ont accepté d’être rappelées" value={stats.consenting} />
+                    <Stat label="Rappels envoyés" value={stats.reminders} />
+                    <Stat label="Réponses après rappel" value={stats.replies} />
+                </div>
+            )}
+        </div>
+    );
+}
+
+
+// ───────── Rapport pour le client : PDF + résumé WhatsApp, relus avant envoi ─────────
+function ReportPanel({ campaign }: { campaign: Campaign }) {
+    const [data, setData] = useState<{ report: ClientReport; text: string } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [info, setInfo] = useState<string | null>(null);
+
+    const generate = async () => {
+        setBusy(true); setError(null); setInfo(null);
+        try { setData(await campaignService.report(campaign.id)); } catch (e: any) { setError(e.message || 'Rapport impossible.'); }
+        setBusy(false);
+    };
+    const download = () => {
+        if (!data) return;
+        const { blob, fileName } = buildReportPdf(data.report);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = fileName; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const copy = async () => {
+        if (!data) return;
+        try { await navigator.clipboard.writeText(data.text); setInfo('Résumé copié : colle-le dans WhatsApp.'); }
+        catch { setError('Copie impossible sur cet appareil : sélectionne le texte ci-dessous.'); }
+    };
+
+    return (
+        <div className="space-y-3 rounded-2xl border border-gray-100 bg-white p-4">
+            <div>
+                <p className="text-sm font-bold text-gray-800">Rapport pour le client</p>
+                <p className="text-xs text-gray-400">Chiffres globaux seulement, jamais de noms. Relis-le avant de l’envoyer : en cours de campagne, les chiffres sont provisoires.</p>
+            </div>
+            {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+            {info && <p className="rounded-xl bg-green-50 p-3 text-xs text-green-700">{info}</p>}
+            <button disabled={busy} onClick={generate} className={btnGhost}>{busy ? 'Calcul…' : (data ? 'Actualiser le rapport' : 'Préparer le rapport')}</button>
+            {data && (
+                <div className="space-y-3">
+                    <p className="text-xs font-semibold text-gray-600">{data.report.statusLine}</p>
+                    <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+                        {data.report.figures.map((f) => <Stat key={f.label} label={f.label} value={f.value} />)}
+                    </div>
+                    <textarea readOnly value={data.text} rows={Math.min(14, data.text.split('\n').length + 1)} aria-label="Résumé à envoyer par WhatsApp" className={`${field} font-mono text-xs`} />
+                    <div className="flex flex-wrap gap-2">
+                        <button onClick={download} className={btnPrimary}>Télécharger le PDF</button>
+                        <button onClick={copy} className={btnGhost}>Copier le résumé WhatsApp</button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
 // ───────── Fiche d'une campagne ─────────
 function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: () => void; onChanged: (c: Campaign) => void }) {
     const [adLine, setAdLine] = useState(campaign.adLine);
@@ -106,11 +188,15 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
     const [factSheet, setFactSheet] = useState(campaign.factSheet);
     const [startDate, setStartDate] = useState(beninDay(campaign.startsAt));
     const [note, setNote] = useState(campaign.adminNote);
+    const isRef = campaign.offer === 'R';
+    const [ref, setRef] = useState({ refCategory: campaign.refCategory, refCity: campaign.refCity, refQuartier: campaign.refQuartier, refAddress: campaign.refAddress, refPhone: campaign.refPhone, refHours: campaign.refHours });
+    const setR = (k: keyof typeof ref) => (v: string) => setRef((r) => ({ ...r, [k]: v }));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [info, setInfo] = useState<string | null>(null);
 
-    const dirty = adLine !== campaign.adLine || keywords !== campaign.keywords || factSheet !== campaign.factSheet
+    const refDirty = isRef && (Object.keys(ref) as (keyof typeof ref)[]).some((k) => ref[k] !== campaign[k]);
+    const dirty = refDirty || adLine !== campaign.adLine || keywords !== campaign.keywords || factSheet !== campaign.factSheet
         || startDate !== beninDay(campaign.startsAt) || note !== campaign.adminNote;
 
     const run = async (fn: () => Promise<{ campaign: Campaign; backToDraft?: boolean }>, okMsg?: string) => {
@@ -122,7 +208,7 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
         } catch (e: any) { setError(e.message || 'Action impossible.'); }
         setBusy(false);
     };
-    const save = () => run(() => campaignService.update(campaign.id, { adLine, keywords, factSheet, adminNote: note, ...(startDate ? { startDate } : {}) }), 'Enregistré.');
+    const save = () => run(() => campaignService.update(campaign.id, { adLine, keywords, factSheet, adminNote: note, ...(isRef ? ref : {}), ...(startDate ? { startDate } : {}) }), 'Enregistré.');
     const live = campaign.status === 'active' || campaign.status === 'planifiee' || campaign.status === 'pause';
 
     return (
@@ -144,23 +230,46 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
                         {campaign.status === 'active' && campaign.daysLeft !== null && ` · ${Math.max(campaign.daysLeft, 0)} jour(s) restant(s)`}</> : 'Dates non posées.'}
                 </p>
                 <p className="text-xs text-gray-400">
-                    {campaign.impressions} affichage(s) (approximatif){campaign.lastShownAt ? ` · dernier : ${formatDate(campaign.lastShownAt)}` : ''}
+                    {campaign.impressions} {isRef ? 'citation(s) par Vanessa' : 'affichage(s)'}{!isRef && ` · ${campaign.interactions} interaction(s)`} (approximatif){campaign.lastShownAt ? ` · dernier : ${formatDate(campaign.lastShownAt)}` : ''}
                 </p>
             </div>
 
             <div className="space-y-3 rounded-2xl border border-gray-100 bg-white p-4">
                 <div className="space-y-1">
-                    <label className="text-sm font-bold text-gray-800" htmlFor="adline">Ligne de pub</label>
-                    <p className="text-xs text-gray-400">Affichée après « PUB : » sous les réponses de Vanessa. Courte, vraie, sans promesse que le client ne tient pas.</p>
+                    <label className="text-sm font-bold text-gray-800" htmlFor="adline">{isRef ? 'Présentation courte' : 'Ligne de pub'}</label>
+                    <p className="text-xs text-gray-400">{isRef
+                        ? 'Ce que Vanessa dira de l’entreprise quand quelqu’un cherche ce qu’elle propose. Courte, vraie, sans promesse que le client ne tient pas.'
+                        : 'Affichée après « PUB : » sous les réponses de Vanessa. Courte, vraie, sans promesse que le client ne tient pas.'}</p>
                     <textarea id="adline" value={adLine} onChange={(e) => setAdLine(e.target.value)} rows={3} maxLength={LINE_MAX} className={field} />
                     <p className="text-right text-[11px] text-gray-400">{adLine.length} / {LINE_MAX}</p>
-                    {adLine.trim() && (
+                    {adLine.trim() && !isRef && (
                         <p className="rounded-xl bg-gray-50 p-3 text-sm text-gray-700"><span className="text-gray-400">Aperçu : </span>PUB : {adLine.replace(/^\s*PUB\s*:\s*/i, '').replace(/\s+/g, ' ').trim()}</p>
                     )}
                 </div>
+                {isRef && (
+                    <div className="space-y-2 rounded-xl bg-gray-50 p-3">
+                        <p className="text-sm font-bold text-gray-800">Fiche de l’entreprise</p>
+                        <p className="text-xs text-gray-400">Vanessa ne propose l’entreprise qu’aux personnes qui cherchent ce qu’elle fait, dans sa ville. La ville est obligatoire.</p>
+                        <label className="text-xs font-semibold text-gray-600" htmlFor="rcat">Catégorie</label>
+                        <select id="rcat" value={ref.refCategory} onChange={(e) => setR('refCategory')(e.target.value)} className={field}>
+                            <option value="">— Choisir —</option>
+                            {Object.entries(REF_CATEGORIES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                        </select>
+                        <div className="grid grid-cols-2 gap-2">
+                            <div><label className="text-xs font-semibold text-gray-600" htmlFor="rcity">Ville</label><input id="rcity" value={ref.refCity} onChange={(e) => setR('refCity')(e.target.value)} maxLength={60} className={field} /></div>
+                            <div><label className="text-xs font-semibold text-gray-600" htmlFor="rquart">Quartier</label><input id="rquart" value={ref.refQuartier} onChange={(e) => setR('refQuartier')(e.target.value)} maxLength={80} className={field} /></div>
+                        </div>
+                        <label className="text-xs font-semibold text-gray-600" htmlFor="raddr">Adresse / repère</label>
+                        <input id="raddr" value={ref.refAddress} onChange={(e) => setR('refAddress')(e.target.value)} maxLength={200} className={field} />
+                        <div className="grid grid-cols-2 gap-2">
+                            <div><label className="text-xs font-semibold text-gray-600" htmlFor="rphone">Téléphone</label><input id="rphone" value={ref.refPhone} onChange={(e) => setR('refPhone')(e.target.value)} maxLength={40} className={field} /></div>
+                            <div><label className="text-xs font-semibold text-gray-600" htmlFor="rhours">Horaires</label><input id="rhours" value={ref.refHours} onChange={(e) => setR('refHours')(e.target.value)} maxLength={120} className={field} /></div>
+                        </div>
+                    </div>
+                )}
                 <div className="space-y-1">
                     <label className="text-sm font-bold text-gray-800" htmlFor="kw">Mots-clés</label>
-                    <p className="text-xs text-gray-400">Séparés par des virgules. Si la personne en parle, cette pub passe en priorité. Ex. : manger, restaurant, poulet</p>
+                    <p className="text-xs text-gray-400">{isRef ? 'Séparés par des virgules : les mots que les gens utilisent pour chercher. Ex. : poulet, braisé, maquis, livraison' : 'Séparés par des virgules. Si la personne en parle, cette pub passe en priorité. Ex. : manger, restaurant, poulet'}</p>
                     <input id="kw" value={keywords} onChange={(e) => setKeywords(e.target.value)} maxLength={300} className={field} />
                 </div>
                 <div className="space-y-1">
@@ -170,7 +279,7 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
                 </div>
                 <div className="space-y-1">
                     <label className="text-sm font-bold text-gray-800" htmlFor="facts">Fiche du client</label>
-                    <p className="text-xs text-gray-400">Faits vérifiés (produits, prix, adresse…). Pas encore utilisée dans le chat : elle servira à la discussion autour du produit.</p>
+                    <p className="text-xs text-gray-400">Faits vérifiés (produits, prix, menu…). {isRef ? 'Vanessa s’en sert pour répondre, sans rien inventer au-delà.' : 'Pas encore utilisée dans le chat : elle servira à la discussion autour du produit.'}</p>
                     <textarea id="facts" value={factSheet} onChange={(e) => setFactSheet(e.target.value)} rows={5} maxLength={3000} className={field} />
                 </div>
                 <div className="space-y-1">
@@ -185,8 +294,8 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
                 <p className="text-sm font-bold text-gray-800">Diffusion</p>
                 {!campaign.approved ? (
                     <>
-                        <p className="text-xs text-gray-500">Rien ne s’affiche tant que la campagne n’est pas approuvée. Il faut : souscription entièrement payée, ligne de pub écrite, date de début posée.</p>
-                        <button disabled={busy || dirty} onClick={() => run(() => campaignService.approve(campaign.id), 'Campagne approuvée : elle s’affichera à sa date de début.')} className={btnPrimary}>Approuver la campagne</button>
+                        <p className="text-xs text-gray-500">{isRef ? 'Rien n’est proposé tant que la fiche n’est pas approuvée. Il faut : souscription entièrement payée, catégorie, ville et présentation remplies, date de début posée.' : 'Rien ne s’affiche tant que la campagne n’est pas approuvée. Il faut : souscription entièrement payée, ligne de pub écrite, date de début posée.'}</p>
+                        <button disabled={busy || dirty} onClick={() => run(() => campaignService.approve(campaign.id), 'Campagne approuvée : elle s’affichera à sa date de début.')} className={btnPrimary}>{isRef ? 'Approuver la fiche' : 'Approuver la campagne'}</button>
                     </>
                 ) : (
                     <div className="flex flex-wrap gap-2">
@@ -207,6 +316,8 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
             </div>
 
             {campaign.approved && <PostPanel campaign={campaign} onChanged={onChanged} />}
+            {campaign.approved && <ReminderPanel campaign={campaign} />}
+            {campaign.approved && <ReportPanel campaign={campaign} />}
 
             {campaign.status !== 'annulee' && (
                 <div className="rounded-2xl border border-red-100 bg-white p-4">
@@ -230,7 +341,7 @@ function Pending({ campaigns, onCreated }: { campaigns: Campaign[]; onCreated: (
 
     const todo = useMemo(() => {
         const used = new Set(campaigns.map((c) => c.subscriptionId));
-        return (subs || []).filter((s) => AD_OFFERS.includes(s.offer) && (s.status === 'complete' || s.status === 'en_attente') && !used.has(s.id));
+        return (subs || []).filter((s) => CAMPAIGN_OFFERS.includes(s.offer) && (s.status === 'complete' || s.status === 'en_attente') && !used.has(s.id));
     }, [subs, campaigns]);
 
     const create = async (s: AdminRow) => {
@@ -250,7 +361,7 @@ function Pending({ campaigns, onCreated }: { campaigns: Campaign[]; onCreated: (
             </div>
             {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
             {todo.length === 0 ? (
-                <div className="rounded-2xl bg-white p-8 text-center text-sm text-gray-400">Toutes les souscriptions M, M’ et N ont déjà leur campagne.</div>
+                <div className="rounded-2xl bg-white p-8 text-center text-sm text-gray-400">Toutes les souscriptions M, M’, N et R ont déjà leur campagne.</div>
             ) : todo.map((s) => (
                 <div key={s.id} className="flex items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-white p-3.5">
                     <div className="min-w-0">
@@ -298,7 +409,7 @@ export const ConsoleCampaigns = () => {
                 <Stat label="Planifiées" value={totals.planned} />
                 <Stat label="Brouillons à valider" value={totals.drafts} />
                 <Stat label="Finissent sous 5 jours" value={totals.endingSoon} />
-                <Stat label="Affichages (approx.)" value={totals.impressions} />
+                <Stat label="Affichages · interactions (approx.)" value={`${totals.impressions} · ${totals.interactions}`} />
             </div>
 
             <div className="flex gap-1">
@@ -334,7 +445,7 @@ export const ConsoleCampaigns = () => {
                                         Offre {c.offer} · {c.startsAt ? `${formatDate(c.startsAt)} → ${formatDate(c.endsAt)}` : 'dates non posées'}
                                         {c.status === 'active' && c.daysLeft !== null && c.daysLeft <= 5 ? ` · fin dans ${Math.max(c.daysLeft, 0)} j` : ''}
                                     </p>
-                                    <p className="truncate text-xs text-gray-400">{c.adLine ? `PUB : ${c.adLine}` : 'Ligne de pub à écrire'}</p>
+                                    <p className="truncate text-xs text-gray-400">{c.offer === 'R' ? `Annuaire · ${REF_CATEGORIES[c.refCategory] || 'catégorie ?'} · ${c.refCity || 'ville ?'}` : (c.adLine ? `PUB : ${c.adLine}` : 'À rédiger')}</p>
                                 </button>
                             ))}
                         </div>

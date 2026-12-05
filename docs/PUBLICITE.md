@@ -49,3 +49,63 @@ Pour chaque campagne approuvée et en diffusion : Vanessa rédige un brouillon d
 
 Mise en service : (1) relancer `node scripts/setupAds.mjs` (ajoute les champs de publication) ; (2) `node scripts/setupSponsoredStories.mjs` avec `APPWRITE_COLLECTION_STORIES` (ajoute `isSponsored`, `campaignId`, `sponsorName` aux histoires) ;
 (3) variables : `manage-campaigns` → `ANTHROPIC_API_KEY`, `COLLECTION_STORIES`, `VANESSA_USER_ID` (et facultatif `VANESSA_MODEL`) ; `ads-lifecycle` → `COLLECTION_STORIES` ; (4) redéployer les deux Functions et le site.
+
+## Phase 2 — annuaire local (offre R « référence locale »)
+Une souscription R devient une **fiche d'annuaire** : c'est une campagne comme les autres (paiement soldé, approbation, dates, fin automatique), avec une catégorie (manger, services, shopping, santé, autre), une ville, un quartier, une adresse, un téléphone, des horaires, une courte présentation et des mots-clés.
+
+Quand quelqu'un demande où manger, où se faire coiffer, où acheter… (`LOCAL_REFERENCES=on`), `send-message` :
+1. reconnaît l'intention par mots (sans appel supplémentaire au modèle) ;
+2. repère le lieu dans les 4 derniers messages de la personne (ou, à défaut, dans ce que Vanessa sait déjà d'elle) ;
+3. choisit jusqu'à 3 fiches : la ville citée filtre, le quartier cité passe devant, le nom d'une entreprise citée par la personne passe devant, puis le partenaire le moins récemment cité ;
+4. donne ces fiches à Vanessa avec des règles : 1 ou 2 au maximum, présentées comme **partenaires de Vanessa**, jamais « j'ai goûté », rien d'inventé, et si la zone est inconnue elle demande le quartier.
+
+Garde-fous : un lieu seul ne déclenche rien ; si la personne est dans une ville sans partenaire, rien n'est proposé ; rien en cas de détresse ; rien dans l'expérience d'un connecteur partenaire ; une réponse qui cite un partenaire ne reçoit pas de ligne « PUB : » en plus.
+Le compteur de la fiche augmente quand Vanessa **cite réellement** l'entreprise (son nom apparaît dans la réponse).
+
+Mise en service : relancer `node scripts/setupAds.mjs` (champs d'annuaire + index `offer`) **avant** de redéployer `send-message`, puis ajouter `LOCAL_REFERENCES=on` à `send-message` ; `COLLECTION_AD_CAMPAIGNS` y est déjà.
+Limites connues : jusqu'à ~1 000 fiches chargées en mémoire (cache 5 min) ; pas encore de géolocalisation GPS (le lieu vient de la conversation) ; pas d'import en masse (une fiche = une campagne à approuver dans la Console).
+
+## Phase 2 — discussion autour du produit
+Quand une personne réagit à la « PUB : » qu'elle vient de voir (dans les 3 dernières réponses de Vanessa), ou écrit le nom d'un client en diffusion, Vanessa reçoit la **fiche vérifiée** de ce client (champ « Fiche du client » de la campagne) et peut en discuter.
+- Elle s'appuie **uniquement** sur la fiche : prix, horaires, stock ou promo absents → elle le dit et renvoie vers le client (contact seulement s'il figure dans la fiche).
+- Transparente : elle confirme qu'il s'agit d'une publicité de partenaire ; si on lui demande pourquoi il y a des pubs, elle explique simplement qu'elles permettent à Vanessa de rester gratuite, sans culpabiliser.
+- Jamais d'expérience simulée (« j'ai goûté »), aucune pression ni fausse urgence ; si la personne n'est pas intéressée, elle passe à autre chose.
+- Une campagne terminée, suspendue ou retirée n'est plus jamais reprise, même si la pub a été vue peu avant.
+- Pas de nouvelle ligne « PUB : » dans une réponse où elle discute déjà d'un client.
+- Le compteur « interactions » (Console) augmente quand la personne s'engage vraiment : nom du client, mot-clé, question sur le produit (prix, adresse, livraison…), réaction à la pub — pas pour un simple « merci ». Il est **approximatif** (détection par mots) : à présenter aux clients comme une indication.
+
+Mise en service : relancer `node scripts/setupAds.mjs` (champ `interactions`), redéployer `send-message` et `manage-campaigns`, puis le site. Rien d'autre : la fonction suit `ADS_ENGINE=on`.
+Pour que ça serve vraiment, **remplis la « Fiche du client »** de chaque campagne (produits, prix, adresse, contact, conditions) : elle est préremplie depuis la souscription, mais c'est ce que tu y écris que Vanessa peut répéter.
+
+## Phase 3 — rappels Premium (offre N)
+**Principe : aucun rappel sans « oui » clair.** Quand une personne s'engage vraiment sur la pub d'un client Premium, le code ajoute une question à la fin de la réponse
+(« Tu veux que je te rappelle l'offre de … , ici et par e-mail (2 rappels max) ? Réponds « oui » ou « non ». »). Seul un « oui » net est enregistré ; tout ce qui est ambigu = non. « stop » (ou « arrête », « ne me rappelle plus »…) après une question ou un rappel arrête **tous** les rappels publicitaires de la personne.
+
+- **Cadence** : 1er rappel ≈ 24 h après le « oui », 2e rappel 4 jours plus tard, jamais au-delà de la fin de la campagne, 2 au maximum ; 1 rappel par jour et par personne (toutes campagnes) ; rien entre 20h et 8h (heure du Bénin).
+- **Contenu** : écrit par Vanessa au moment de l'envoi à partir de l'échange récent et de la fiche du client ; il se termine par « PUB : … » et par la consigne « stop » (ajoutées par le code). E-mail : objet « Publicité · client », mention ASILLIA/Vanessa, lien « Se désabonner ».
+- **Données** : une ligne par personne et par campagne (`ad_interactions`) : identifiants, dates, compteurs, preuve du consentement. **Aucun texte de conversation.** Supprimée 30 jours après la fin de la campagne (cron `ads-lifecycle`).
+- **Le client voit des chiffres globaux** (Console → fiche de la campagne Premium) : personnes ayant réagi, ayant accepté, rappels envoyés, réponses. Jamais de nom ni d'e-mail.
+- **Arrêt** : « stop » dans la discussion, réglage « Rappels sur les publicités » dans le profil, ou lien dans l'e-mail.
+- Textes mis à jour : Confidentialité (nouvel article 5 bis, version 2.1), description de l'offre N, charte (version 1.1). **À faire relire par un juriste béninois.**
+
+### Mise en service (dans cet ordre)
+1. `node scripts/setupAdReminders.mjs` (avec `APPWRITE_COLLECTION_USERS=<ID de la collection des utilisateurs>`) : crée `ad_interactions` et le champ `adRemindersOptOut`.
+2. Nouvelle Function **`ad-reminder-settings`** (entrypoint `src/main.js`, **Execute access : Any**, car le lien des e-mails doit marcher sans connexion). Variables : `APPWRITE_API_KEY`, `DATABASE_ID`, `COLLECTION_USERS`, `COLLECTION_AD_INTERACTIONS=ad_interactions`, `UNSUB_SECRET` (la même que `send-newsletter`).
+3. Nouvelle Function **`ads-reminders`** (entrypoint `src/main.js`, aucun Execute access, **Schedule `*/30 * * * *`**, timeout 60 s). Variables : `APPWRITE_API_KEY`, `DATABASE_ID`, `COLLECTION_AD_CAMPAIGNS`, `COLLECTION_AD_INTERACTIONS`, `COLLECTION_USERS`, `COLLECTION_CONVERSATIONS`, `COLLECTION_MESSAGES`, `COLLECTION_NOTIFICATIONS`, `VANESSA_USER_ID`, `ANTHROPIC_API_KEY` (mêmes valeurs que `vanessa-checkin`). Pour l'e-mail, plus tard : `AD_REMINDER_EMAIL=on`, `RESEND_API_KEY`, `FROM_EMAIL`, `APP_URL`, `UNSUB_SECRET` (mêmes valeurs que `send-newsletter`).
+4. `send-message` : ajouter `COLLECTION_AD_INTERACTIONS=ad_interactions`. `ads-lifecycle` : ajouter `COLLECTION_AD_INTERACTIONS=ad_interactions` (purge). `manage-campaigns` : ajouter `COLLECTION_AD_INTERACTIONS=ad_interactions` (chiffres).
+5. Front : `VITE_APPWRITE_FUNCTION_AD_REMINDER_SETTINGS=ad-reminder-settings`, puis redéployer le site.
+6. **E-mail en dernier** : tester d'abord le lien « Se désabonner » (envoie-toi un rappel de test), puis seulement passer `AD_REMINDER_EMAIL=on`.
+
+### Test conseillé (sans attendre 24 h)
+Crée une campagne Premium de test en diffusion, réagis à sa pub (« c'est combien ? ») → la question apparaît ; réponds « oui » → Vanessa confirme. Dans Appwrite, sur la ligne `ad_interactions`, mets `nextReminderAt` à une date passée : au passage suivant du cron (entre 8h et 20h) le rappel arrive. Réponds « stop » : plus aucun rappel, et le réglage du profil apparaît désactivé.
+
+## Rapport pour le client
+Console → fiche d'une campagne approuvée → **« Rapport pour le client »** → « Préparer le rapport » : un **PDF** (chiffres clés, publications, réserves) et un **résumé à coller dans WhatsApp**.
+- **Contenu selon l'offre** : Standard/Premium → affichages, personnes ayant réagi, publications dans les ragots (vues, réactions, commentaires), et pour Premium les rappels (personnes ayant accepté, rappels envoyés, réponses) ; Référence locale → citations par Vanessa.
+- **Chiffres globaux uniquement** : jamais un nom, un e-mail ni un contenu de conversation (engagement de la charte et de la Confidentialité) — un test vérifie qu'aucun identifiant ne peut s'y glisser.
+- **Honnête** : « chiffres provisoires » tant que la campagne est en cours, « bilan final » après ; rappel que les affichages/interactions sont des estimations et qu'il n'y a pas de garantie de résultat (obligation de moyens, comme dans la charte).
+- Dates calculées à l'heure du Bénin, quel que soit l'appareil du modérateur.
+- Rien n'est envoyé automatiquement : l'équipe relit, puis envoie elle-même (WhatsApp, e-mail).
+- Mise en service : redéployer `manage-campaigns` (variables `COLLECTION_STORIES` et `COLLECTION_AD_INTERACTIONS` déjà décrites plus haut) et le site. Aucun nouveau champ en base.
+- Limite : les compteurs sont cumulés sur la campagne ; il n'y a pas encore de courbe jour par jour.
+- ⚠️ L'adresse de contact imprimée en pied de rapport (et dans la charte) vient de `ASILLIA.contactEmail` dans `src/features/subscriptions/config.ts` : remplace-la par l'adresse officielle d'ASILLIA.

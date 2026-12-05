@@ -8,6 +8,7 @@ import { PhoneReminderBanner } from '@/features/auth/components/PhoneReminderBan
 import { InviteButton } from '@/features/stories/components/InviteButton';
 import { ProfileHeaderCard } from '@/features/profile/components/ProfileHeaderCard';
 import { AffiliateLinkCard } from '@/features/subscriptions/components/AffiliateLinkCard';
+import { AdReminderCard } from '@/features/adReminders/AdReminderCard';
 
 export default function ProfilePage() {
     const { user } = useAuth();
@@ -38,6 +39,8 @@ export default function ProfilePage() {
                 <PhoneReminderBanner />
 
                 <AffiliateLinkCard />
+
+                <AdReminderCard />
 
                 <ReputationCard stats={stats} name={user?.name} />
                 <BadgeGrid catalog={catalog} earnedKeys={earnedKeys} />

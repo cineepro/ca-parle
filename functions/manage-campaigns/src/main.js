@@ -12,11 +12,13 @@
 //   { action: 'extend', id, days }  → renouvellement (repart de la fin actuelle)
 //   { action: 'generate_post', id, hint? }  → brouillon de publication drôle (espace ragots) écrit par Vanessa, à relire
 //   { action: 'publish_post', id }  → publie le brouillon (badge « Sponsorisé », quota de l'offre, jamais épinglée, sans notification)
+//   { action: 'report', id }  → rapport client (chiffres globaux : affichages, interactions, publications, rappels, citations)
+//   { action: 'reminder_stats', id }  → offre N : personnes ayant réagi / accepté d'être rappelées / rappels envoyés / réponses (chiffres globaux)
 //   { action: 'preview', id }       → la ligne exacte qui s'affichera, et si elle est diffusée maintenant
 import { Client, Databases, Query, ID } from 'node-appwrite';
 import {
     computeWindow, extendEnd, displayStatus, daysLeft, draftFromSubscription, cleanEdits, approvalProblem, cleanAdLine, AD_OFFERS,
-    publishProblem, finalPostContent, slugify, parsePostJson, buildPostUserMessage, postsAllowedOf, POST_SYSTEM_PROMPT, text,
+    publishProblem, finalPostContent, slugify, parsePostJson, buildPostUserMessage, postsAllowedOf, POST_SYSTEM_PROMPT, text, buildReport, reportText,
 } from './logic.js';
 
 const CLAUDE_MODEL = process.env.VANESSA_MODEL || 'claude-haiku-4-5-20251001';
@@ -62,10 +64,11 @@ export default async ({ req, res, log, error }) => {
             adLine: c.adLine || '', factSheet: c.factSheet || '', keywords: c.keywords || '', tone: c.tone || '',
             startsAt: c.startsAt || '', endsAt: c.endsAt || '', approved: c.approved === true, storedStatus: c.status,
             status: displayStatus(c, now), daysLeft: daysLeft(c, now),
-            impressions: c.impressions || 0, lastShownAt: c.lastShownAt || '',
+            impressions: c.impressions || 0, interactions: c.interactions || 0, lastShownAt: c.lastShownAt || '',
             adminNote: c.adminNote || '', approvedAt: c.approvedAt || '', createdAt: c.createdAt,
             postTitle: c.postTitle || '', postContent: c.postContent || '', postsPublished: c.postsPublished || 0,
             postsAllowed: postsAllowedOf(c), lastPostAt: c.lastPostAt || '',
+            refCategory: c.refCategory || '', refCity: c.refCity || '', refQuartier: c.refQuartier || '', refAddress: c.refAddress || '', refPhone: c.refPhone || '', refHours: c.refHours || '',
         });
         const load = async (id) => {
             const c = await databases.getDocument(DB, CAMPAIGNS, String(id || '')).catch(() => null);
@@ -86,14 +89,50 @@ export default async ({ req, res, log, error }) => {
                     drafts: rows.filter((r) => r.status === 'brouillon').length,
                     endingSoon: rows.filter((r) => r.status === 'active' && r.daysLeft !== null && r.daysLeft <= 5).length,
                     impressions: rows.reduce((n, r) => n + r.impressions, 0),
+                    interactions: rows.reduce((n, r) => n + r.interactions, 0),
                 },
             });
         }
+        // Chiffres globaux des rappels d'une campagne Premium : jamais de nom, d'e-mail ni de contenu.
+        const reminderStatsFor = async (c) => {
+            const INTS = process.env.COLLECTION_AD_INTERACTIONS;
+            if (!INTS) throw new UserError('Rappels non configurés (COLLECTION_AD_INTERACTIONS).');
+            let people = 0, consenting = 0, reminders = 0, replies = 0, cursor = null;
+            for (let page = 0; page < 20; page++) {          // jusqu'à 2 000 personnes
+                const q = [Query.equal('campaignId', c.$id), Query.limit(100)];
+                if (cursor) q.push(Query.cursorAfter(cursor));
+                const rows = (await databases.listDocuments(DB, INTS, q)).documents;
+                for (const r of rows) { people++; if (r.consentAt) consenting++; reminders += r.remindersSent || 0; replies += r.replies || 0; }
+                if (rows.length < 100) break;
+                cursor = rows[rows.length - 1].$id;
+            }
+            return { people, consenting, reminders, replies };
+        };
+
+        if (action === 'reminder_stats') {
+            return res.json({ success: true, stats: await reminderStatsFor(await load(body.id)) });
+        }
+
+        // Rapport destiné au client (la Console en tire un PDF et un résumé WhatsApp) : relu par l'équipe avant envoi.
+        if (action === 'report') {
+            const c = await load(body.id);
+            let posts = [];
+            if (STORIES && AD_OFFERS.includes(c.offer)) {
+                posts = (await databases.listDocuments(DB, STORIES, [Query.equal('campaignId', c.$id), Query.limit(50)]).catch(() => ({ documents: [] }))).documents
+                    .filter((p) => p.moderationStatus !== 'supprime');
+            }
+            let reminders = null;
+            if (c.offer === 'N' && process.env.COLLECTION_AD_INTERACTIONS) reminders = await reminderStatsFor(c).catch(() => null);
+            const report = buildReport({ campaign: c, posts, reminders, now });
+            return res.json({ success: true, report, text: reportText(report) });
+        }
+
         if (action === 'get' || action === 'preview') {
             const c = await load(body.id);
             const r = row(c);
             if (action === 'get') return res.json({ success: true, campaign: r });
-            return res.json({ success: true, line: r.adLine ? `PUB : ${cleanAdLine(r.adLine)}` : '', servingNow: r.status === 'active' && AD_OFFERS.includes(r.offer), status: r.status });
+            const isRef = r.offer === 'R';
+            return res.json({ success: true, line: r.adLine ? (isRef ? r.adLine : `PUB : ${cleanAdLine(r.adLine)}`) : '', servingNow: r.status === 'active' && (isRef || AD_OFFERS.includes(r.offer)), status: r.status });
         }
 
         if (action === 'create_from_subscription') {
@@ -121,7 +160,8 @@ export default async ({ req, res, log, error }) => {
                 Object.assign(data, w);
             }
             // Une campagne déjà approuvée dont le texte change doit être RE-validée : elle repasse en brouillon.
-            const textChanged = ['adLine', 'factSheet'].some((k) => k in data && data[k] !== (c[k] || ''));
+            const watched = ['adLine', 'factSheet', ...(c.offer === 'R' ? ['refCategory', 'refCity', 'refQuartier', 'refAddress', 'refPhone', 'refHours'] : [])];
+            const textChanged = watched.some((k) => k in data && data[k] !== (c[k] || ''));
             if (c.approved === true && textChanged) { data.approved = false; data.status = 'brouillon'; }
             return res.json({ success: true, campaign: row(await save(c.$id, data)), backToDraft: data.approved === false });
         }

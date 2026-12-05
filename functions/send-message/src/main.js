@@ -49,7 +49,10 @@ import { InputFile } from 'node-appwrite/file';
 import { findKnowledgeCandidates, interleave, CANDIDATE_POOL } from './knowledgeSearch.js';
 import { routeConnectors, routingCatalog, shouldSkipRouting, splitTokens, NOTEBOOK_CONNECTOR_ID, MAX_ROUTED } from './routing.js';
 import { searchKnowledge, rankConnectors, GENERAL_CONNECTOR } from './qdrantSearch.js';
-import { maybeAttachAd, stripAdLines } from './ads.js';
+import { maybeAttachAd, stripAdLines, loadCampaigns, recordInteraction } from './ads.js';
+import { findDiscussedCampaign, isEngagement, buildDiscussionContext } from './adFollowUp.js';
+import { detectReminderEvent, buildReminderAckContext, recordEngagement, shouldAsk, appendAsk, markAsked, applyReminderEvent } from './adReminders.js';
+import { loadReferences, selectReferences, buildReferencesContext, mentionedEntries, recordMentions } from './references.js';
 
 // Modèle Claude utilisé par défaut pour les réponses de Vanessa : Haiku 4.5 (le moins cher).
 // Sonnet 5 reste plus fidèle au personnage mais consomme bien plus. Pour en changer SANS toucher
@@ -72,6 +75,8 @@ const QDRANT_MODE = String(process.env.QDRANT_SEARCH_MODE || 'off').toLowerCase(
 const ADS_ENGINE = String(process.env.ADS_ENGINE || 'off').toLowerCase();
 // Quand le moteur de campagnes est actif et qu'aucun partenaire n'est en jeu : le modèle n'écrit JAMAIS de pub (elle est ajoutée par le code).
 const ENGINE_ADS_NOTE = '\n\nRÈGLE : n\'écris jamais de ligne commençant par « PUB : » et ne fais aucune publicité de toi-même. Si un message précédent en contient une, c\'est le système qui l\'a ajoutée, pas toi : ne l\'imite pas.';
+// Annuaire local (offre R) : off | on. Quand « on », Vanessa peut proposer les entreprises partenaires selon la demande et le lieu.
+const LOCAL_REFERENCES = String(process.env.LOCAL_REFERENCES || 'off').toLowerCase();
 const ADS_GAP = Math.max(1, parseInt(process.env.ADS_MIN_GAP_REPLIES || '3', 10) || 3);
 const QDRANT_CANDIDATES = Math.max(4, parseInt(process.env.QDRANT_CANDIDATES || '12', 10) || 12); // notes demandées à Qdrant
 const QDRANT_TIMEOUT_MS = parseInt(process.env.QDRANT_TIMEOUT_MS || '4000', 10) || 4000;
@@ -937,7 +942,7 @@ async function runQdrantShadow({ query, legacyIds, legacyRoutedNames, log }) {
     }
 }
 
-async function generateVanessaReply({ history, COLLECTION_VANESSA_KNOWLEDGE, COLLECTION_VANESSA_CONNECTORS, COLLECTION_LOCAL_SPOTS, COLLECTION_VANESSA_MEMORY, COLLECTION_USER_NOTES, databases, DATABASE_ID, ANTHROPIC_API_KEY, VANESSA_USER_ID, connectorId, emissionTopic, emissionPosture, callerId, log }) {
+async function generateVanessaReply({ history, COLLECTION_AD_CAMPAIGNS, COLLECTION_VANESSA_KNOWLEDGE, COLLECTION_VANESSA_CONNECTORS, COLLECTION_LOCAL_SPOTS, COLLECTION_VANESSA_MEMORY, COLLECTION_USER_NOTES, databases, DATABASE_ID, ANTHROPIC_API_KEY, VANESSA_USER_ID, connectorId, emissionTopic, emissionPosture, callerId, log }) {
     let knowledgeContext = '';
     let publiciteContext = '';
     // Connecteur RÉELLEMENT utilisé ce tour-ci (peut rester vide si le
@@ -1185,6 +1190,49 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         messages.shift();
     }
 
+    // Annuaire local (offre R) : entreprises partenaires proposées selon la demande et le lieu. Jamais en détresse, jamais
+    // dans l'expérience d'un connecteur partenaire (c'est SA marque qui parle), jamais si l'annuaire n'est pas activé.
+    let referencesContext = '';
+    let referenceEntries = [];
+    if (LOCAL_REFERENCES === 'on' && !includeUrgentResources && !effectiveConnectorId && contributingDocs.length === 0) {
+        try {
+            const campaigns = await loadReferences({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, log });
+            const picked = selectReferences({ campaigns, history, vanessaId: VANESSA_USER_ID, memoryText: memoryContext });
+            referenceEntries = picked.entries;
+            referencesContext = buildReferencesContext(picked);
+            if (referenceEntries.length > 0) log(`📍 Annuaire : ${referenceEntries.length} référence(s) proposée(s) à Vanessa : ${referenceEntries.map((e) => e.clientName).join(', ')}`);
+        } catch (refErr) {
+            log(`⚠️ Annuaire local en échec (réponse sans référence) : ${refErr.message}`);
+        }
+    }
+
+    // Discussion autour d'une pub : la personne réagit à la « PUB : » qu'elle vient de voir, ou cite un client en diffusion →
+    // Vanessa reçoit la fiche vérifiée de ce client. Mêmes garde-fous que l'annuaire (jamais en détresse, ni chez un partenaire connecteur).
+    let discussionContext = '';
+    let discussed = null;
+    let reminderEvent = null;     // réponse de la personne à une question « tu veux être rappelé ? » (offre Premium)
+    let reminderContext = '';
+    if (ADS_ENGINE === 'on' && !includeUrgentResources && !effectiveConnectorId && contributingDocs.length === 0) {
+        try {
+            const campaigns = await loadCampaigns({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS, log });
+            const lastUserText = [...history].reverse().find((m) => m.senderId !== VANESSA_USER_ID)?.content || '';
+            const found = findDiscussedCampaign({ campaigns, history, vanessaId: VANESSA_USER_ID, lastUserText });
+            if (found) {
+                discussed = { campaign: found.campaign, engaged: isEngagement(lastUserText, found.campaign, found.via) };
+                discussionContext = buildDiscussionContext(found.campaign);
+                log(`💬 Discussion autour de la pub « ${found.campaign.clientName} » (${found.via === 'name' ? 'client cité' : 'pub vue'}${discussed.engaged ? ', interaction' : ''})`);
+            }
+            const ev = detectReminderEvent({ campaigns, history, vanessaId: VANESSA_USER_ID, lastUserText });
+            if (ev) {
+                reminderEvent = ev;
+                reminderContext = buildReminderAckContext(ev);
+                log(`🔔 Réponse aux rappels : ${ev.type}${ev.campaign ? ` (${ev.campaign.clientName})` : ''}`);
+            }
+        } catch (discErr) {
+            log(`⚠️ Discussion pub en échec (réponse normale) : ${discErr.message}`);
+        }
+    }
+
     // Modèle propre au connecteur actif s'il en a un, sinon le modèle par défaut.
     const replyModel = contributingDocs.map((c) => CONNECTOR_MODEL_IDS[c.model]).find(Boolean) || CLAUDE_MODEL;
     log(`🤖 Modèle de réponse : ${replyModel}${contributingDocs.length ? ` (connecteur ${contributingDocs.map((c) => c.name || c.$id).join(' + ')})` : ''}`);
@@ -1200,7 +1248,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         },
         body: JSON.stringify({
             model: replyModel,
-            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : '')),
+            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + referencesContext + discussionContext + reminderContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : '')),
             messages,
             max_tokens: VANESSA_MAX_TOKENS,
         }),
@@ -1235,6 +1283,9 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         effectiveConnectorId,
         effectiveConnectorIds,
         connectorFellBack,
+        referenceEntries,
+        discussed,
+        reminderEvent,
         partnerAds: !!publiciteContext, // un connecteur partenaire demande sa propre pub : le moteur de campagnes s'efface
     };
 }
@@ -1625,7 +1676,7 @@ export default async ({ req, res, log, error }) => {
                         });
                     } else {
                         result = await generateVanessaReply({
-                            history, COLLECTION_VANESSA_KNOWLEDGE, COLLECTION_VANESSA_CONNECTORS, COLLECTION_LOCAL_SPOTS, COLLECTION_VANESSA_MEMORY, COLLECTION_USER_NOTES, databases, DATABASE_ID, ANTHROPIC_API_KEY, VANESSA_USER_ID,
+                            history, COLLECTION_AD_CAMPAIGNS: process.env.COLLECTION_AD_CAMPAIGNS, COLLECTION_VANESSA_KNOWLEDGE, COLLECTION_VANESSA_CONNECTORS, COLLECTION_LOCAL_SPOTS, COLLECTION_VANESSA_MEMORY, COLLECTION_USER_NOTES, databases, DATABASE_ID, ANTHROPIC_API_KEY, VANESSA_USER_ID,
                             connectorId: conversation.vanessaConnectorId || '',
                             emissionTopic: conversation.emissionTopic || '',
                             emissionPosture: conversation.emissionPosture || '',
@@ -1634,10 +1685,44 @@ export default async ({ req, res, log, error }) => {
                     }
                     let reply = result.text;
 
+                    // ── Annuaire local : décompte des partenaires réellement cités (équité + rapport client) ──
+                    const citedRefs = reply && result.referenceEntries?.length ? mentionedEntries(reply, result.referenceEntries) : [];
+                    if (citedRefs.length > 0) {
+                        log(`📍 Partenaire(s) cité(s) : ${citedRefs.map((e) => e.clientName).join(', ')}`);
+                        await recordMentions({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS: process.env.COLLECTION_AD_CAMPAIGNS, entries: citedRefs, log });
+                    }
+
+                    if (reply && result.discussed?.engaged) {
+                        await recordInteraction({ databases, DATABASE_ID, COLLECTION_AD_CAMPAIGNS: process.env.COLLECTION_AD_CAMPAIGNS, campaign: result.discussed.campaign, log });
+                    }
+
+                    // ── Rappels Premium (offre N) : consentement, enregistrement, arrêt ──
+                    // Rien n'est enregistré sans « oui » clair ; une seule question par personne et par campagne ; aucun texte de conversation stocké.
+                    const COLLECTION_AD_INTERACTIONS = process.env.COLLECTION_AD_INTERACTIONS;
+                    if (ADS_ENGINE === 'on' && COLLECTION_AD_INTERACTIONS && reply) {
+                        const rctx = { databases, DATABASE_ID, COLLECTION_AD_INTERACTIONS };
+                        try {
+                            if (result.reminderEvent) {
+                                await applyReminderEvent({ ctx: rctx, ev: result.reminderEvent, userId: callerId, conversationId, COLLECTION_USERS });
+                            } else if (result.discussed?.engaged && result.discussed.campaign.offer === 'N') {
+                                const row = await recordEngagement({ ctx: rctx, campaign: result.discussed.campaign, userId: callerId, conversationId });
+                                const asker = await databases.getDocument(DATABASE_ID, COLLECTION_USERS, callerId).catch(() => null);
+                                if (!isVoice && shouldAsk(row, asker)) {
+                                    const withAsk = appendAsk(reply, result.discussed.campaign.clientName, MAX_MESSAGE_CHARS);
+                                    if (withAsk) { reply = withAsk; await markAsked({ ctx: rctx, row }); }
+                                }
+                            }
+                        } catch (remErr) {
+                            log(`⚠️ Rappels : enregistrement en échec (la réponse part normalement) : ${remErr.message}`);
+                        }
+                    }
+
                     // ── Publicité (moteur de campagnes) ──
                     // Ajoutée ICI, par le code, jamais par le modèle. Pas de pub : échange vocal (la mention serait lue à voix haute),
                     // analyse d'image, mode émission, sujet sensible, ni quand un connecteur partenaire gère déjà sa propre pub.
-                    if (ADS_ENGINE === 'on' && reply && !result.partnerAds) {
+                    // (Aucune pub « PUB : » dans une réponse qui recommande déjà un partenaire : pas de double sollicitation.)
+                    // (Ni pendant que la personne discute déjà d'un client : on ne l'enchaîne pas avec une autre pub.)
+                    if (ADS_ENGINE === 'on' && reply && !result.partnerAds && citedRefs.length === 0 && !result.discussed && !result.reminderEvent) {
                         const lastUserText = [...history].reverse().find((m) => m.senderId !== VANESSA_USER_ID)?.content || '';
                         const attached = await maybeAttachAd({
                             reply, history, vanessaId: VANESSA_USER_ID, lastUserText, gap: ADS_GAP, maxChars: MAX_MESSAGE_CHARS,

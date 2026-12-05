@@ -76,7 +76,7 @@ test('mention ajoutée par le code, sans doublon de préfixe, et jamais au-delà
 });
 
 // ───────── maybeAttachAd : le point d'entrée utilisé par send-message ─────────
-import { stripAdLines, maybeAttachAd, _resetCacheForTests } from '../src/ads.js';
+import { stripAdLines, maybeAttachAd, recordInteraction, _resetCacheForTests } from '../src/ads.js';
 
 const fakeDb = (campaigns, { failList = false, failUpdate = false } = {}) => {
     const updates = [];
@@ -129,4 +129,13 @@ test('maybeAttachAd : collection non configurée ou réponse vide → rien ne ca
     _resetCacheForTests();
     assert.equal((await maybeAttachAd(ctx({ reply: 'Salut', COLLECTION_AD_CAMPAIGNS: undefined }))).reply, 'Salut');
     assert.equal((await maybeAttachAd(ctx({ reply: '' }))).reply, '');
+});
+
+test('recordInteraction : compteur +1, et jamais d\'erreur si l\'écriture échoue', async () => {
+    const calls = [];
+    const db = { getDocument: async () => ({ interactions: 7 }), updateDocument: async (_d, _c, id, data) => { calls.push([id, data]); } };
+    await recordInteraction({ databases: db, DATABASE_ID: 'd', COLLECTION_AD_CAMPAIGNS: 'c', campaign: { $id: 'k' } });
+    assert.deepEqual(calls, [['k', { interactions: 8 }]]);
+    const broken = { getDocument: async () => { throw new Error('x'); }, updateDocument: async () => {} };
+    await recordInteraction({ databases: broken, DATABASE_ID: 'd', COLLECTION_AD_CAMPAIGNS: 'c', campaign: { $id: 'k' } });
 });
