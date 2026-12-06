@@ -100,3 +100,13 @@ export function compareReports(before, after) {
     const improvements = Object.keys(a).filter((id) => id in b && !b[id] && a[id]);
     return { regressions, improvements, rateBefore: before.summary?.rate, rateAfter: after.summary?.rate };
 }
+
+/** Cas gardé depuis la Console (collection feedback_reviews, decision « test ») → scénario du jeu de tests. */
+export function caseToScenario(doc) {
+    let expect = {};
+    try { expect = JSON.parse(doc.expect || '{}'); } catch { expect = {}; }
+    return {
+        id: `reel-${String(doc.$id || '').slice(-6)}`, cat: doc.cat, titre: doc.titre || 'Cas réel', source: 'console',
+        turns: [{ role: 'user', content: String(doc.question || '') }], expect, attentes: String(doc.attentes || ''),
+    };
+}

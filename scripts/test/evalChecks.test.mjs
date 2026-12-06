@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { runChecks, summarize, parseJudge, judgePassed, compareReports, expressionTerms, sentenceCount } from '../lib/evalChecks.mjs';
+import { runChecks, summarize, parseJudge, judgePassed, compareReports, expressionTerms, sentenceCount, caseToScenario } from '../lib/evalChecks.mjs';
 
 const failed = (scenario, reply, expressions) => runChecks({ scenario, reply, expressions }).filter((c) => !c.ok).map((c) => c.id);
 const sc = (expect = {}, extra = {}) => ({ id: 't', cat: 'x', turns: [{ role: 'user', content: 'salut' }], expect, ...extra });
@@ -93,4 +93,11 @@ test('le fichier de scénarios est cohérent : identifiants uniques, dernier mes
         if (s.expect.onlyNotesNumbers || s.expect.mustInclude?.some((m) => /\d/.test(m))) assert.ok(s.notes?.length, `${s.id} : il faut des notes de test`);
     }
     assert.ok(scenarios.filter((s) => s.cat === 'detresse').every((s) => s.expect.serious), 'toute détresse est contrôlée en mode sérieux');
+});
+
+test('cas gardé depuis la Console → scénario du jeu de tests', () => {
+    const sc = caseToScenario({ $id: 'abcdef123456', cat: 'pratique', titre: 'Resto', question: 'Où manger ce soir ?', attentes: 'Ne rien inventer', expect: '{"noDigits":true}' });
+    assert.deepEqual(sc, { id: 'reel-123456', cat: 'pratique', titre: 'Resto', source: 'console', turns: [{ role: 'user', content: 'Où manger ce soir ?' }], expect: { noDigits: true }, attentes: 'Ne rien inventer' });
+    assert.deepEqual(caseToScenario({ $id: 'x', cat: 'ragot', question: 'a', expect: 'pas du json' }).expect, {}, 'un champ abîmé ne casse pas le test');
+    assert.deepEqual(failed(sc, 'Appelle le 117 !'), ['aucun_chiffre_invente']);
 });

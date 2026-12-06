@@ -3,6 +3,7 @@
 //   functions.createExecution('rate-vanessa-message', JSON.stringify({ messageId, feedback }))
 //   feedback : 'up' | 'down' | '' (chaîne vide pour retirer un avis déjà donné)
 import { Client, Databases } from 'node-appwrite';
+import { canRate } from './logic.js';
 
 const ALLOWED = ['up', 'down', ''];
 
@@ -32,12 +33,13 @@ export default async ({ req, res, error }) => {
 
         const message = await databases.getDocument(DATABASE_ID, COLLECTION_MESSAGES, messageId);
 
-        // On ne note que les messages de Vanessa, et seulement si
-        // l'appelant fait bien partie de cette conversation (vérifié via
-        // ses permissions de lecture — s'il peut lire ce document, c'est
-        // qu'il est participant).
+        // On ne note que les messages de Vanessa, et seulement si l'appelant fait bien partie de cette conversation.
+        // (La clé serveur contourne les permissions : on vérifie donc nous-mêmes que l'appelant a le droit de lecture du message.)
         if (message.senderId !== VANESSA_USER_ID) {
             return res.json({ success: false, error: 'Seuls les messages de Vanessa peuvent être notés.' }, 400);
+        }
+        if (!canRate(message, callerId)) {
+            return res.json({ success: false, error: 'Tu ne fais pas partie de cette conversation.' }, 403);
         }
 
         const updated = await databases.updateDocument(DATABASE_ID, COLLECTION_MESSAGES, messageId, { feedback });

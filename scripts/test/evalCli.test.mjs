@@ -98,3 +98,29 @@ test('une erreur de l\'API n\'arrête pas le test : le scénario est marqué en 
     assert.match(r.out, /appel impossible/);
     assert.equal(JSON.parse(fs.readFileSync(out, 'utf-8')).summary.passed, 0);
 });
+
+test('--db-cases ajoute les cas gardés dans la Console au jeu de tests', async () => {
+    const claude = await fakeClaude(() => GOOD);
+    const appwrite = http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ total: 1, documents: [{ $id: 'zzzzzz654321', decision: 'test', active: true, cat: 'pratique', titre: 'Cas réel', question: 'Quel est le prix du trajet en zem ?', attentes: 'Ne rien inventer', expect: '{"noDigits":true}' }] }));
+        });
+    });
+    await new Promise((r) => appwrite.listen(0, '127.0.0.1', r));
+    const out = tmp('cas');
+    const r = await run(['--only=pratique', '--db-cases', `--out=${out}`], {
+        ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: claude.url, APPWRITE_ENDPOINT: `http://127.0.0.1:${appwrite.address().port}/v1`,
+        APPWRITE_PROJECT_ID: 'p', APPWRITE_API_KEY: 'k', APPWRITE_DATABASE_ID: 'db',
+    });
+    claude.server.close(); appwrite.close();
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /\+ 1 cas réel/);
+    assert.equal(claude.calls.length, 9, '8 scénarios du fichier + 1 cas réel');
+    assert.ok(claude.calls.some((c) => c.messages.at(-1).content === 'Quel est le prix du trajet en zem ?'));
+    const report = JSON.parse(fs.readFileSync(out, 'utf-8'));
+    const real = report.items.find((i) => i.id === 'reel-654321');
+    assert.ok(real, 'le cas réel figure au rapport');
+    assert.equal(real.cat, 'pratique');
+});

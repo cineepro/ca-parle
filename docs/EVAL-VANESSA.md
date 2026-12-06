@@ -27,6 +27,7 @@ read -rsp "ANTHROPIC_API_KEY : " ANTHROPIC_API_KEY; echo; export ANTHROPIC_API_K
 node scripts/evalVanessa.mjs --judge                                   # tel quel (sans tes expressions)
 node scripts/evalVanessa.mjs --judge --db                              # avec tes expressions ACTIVES de la Console (variables Appwrite comme pour importKnowledge.mjs)
 node scripts/evalVanessa.mjs --judge --expressions=docs/modeles/expressions-modele.csv
+node scripts/evalVanessa.mjs --judge --db-cases                        # + les cas réels que tu as gardés depuis la Console (voir docs/BOUCLE-AMELIORATION.md)
 node scripts/evalVanessa.mjs --only=detresse,pub                       # quelques catégories seulement
 node scripts/evalVanessa.mjs --judge --compare=eval-reports/AVANT.json # montre ce qui s'améliore ou régresse
 node scripts/evalVanessa.mjs --fail-under=90                           # code de sortie 1 si moins de 90 % de réussite

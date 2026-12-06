@@ -73,6 +73,13 @@ const BLOCKS: Block[] = [
         ],
     },
     {
+        title: '5 ter. Tes avis 👍 👎 sur les réponses de Vanessa',
+        paragraphs: [
+            'Quand tu notes une réponse de Vanessa avec 👍 ou 👎, l\'équipe peut lire cette réponse et la question que tu avais posée juste avant, sans ton nom, pour repérer ce qui ne va pas et améliorer Vanessa.',
+            'Si une situation sert ensuite d\'exemple pour tester Vanessa, la question est d\'abord réécrite : numéros, adresses e-mail et noms en sont retirés, et elle n\'est plus rattachée à ton compte ni à ta conversation.',
+        ],
+    },
+    {
         title: '6. Position géographique et cartes',
         paragraphs: [
             'Ta position n\'est utilisée que lorsque tu appuies sur un bouton qui la demande : poser un bon plan sur la carte « Ça sert », « Me localiser ici », « Y aller » ou « Me suivre » sur la carte du campus de l\'UAC. Tu peux refuser l\'autorisation dans ton téléphone ou ton navigateur.',
@@ -176,7 +183,7 @@ export default function PrivacyPage() {
                 <div className="bg-white rounded-3xl p-6 space-y-6 text-sm text-gray-700 leading-relaxed">
                     <div>
                         <h1 className="text-xl font-bold text-gray-800">Politique de confidentialité</h1>
-                        <p className="text-xs text-gray-400 mt-1">Dernière mise à jour : 5 décembre 2026 — Version 2.1</p>
+                        <p className="text-xs text-gray-400 mt-1">Dernière mise à jour : 6 décembre 2026 — Version 2.2</p>
                     </div>
 
                     {BLOCKS.map((b, i) => (

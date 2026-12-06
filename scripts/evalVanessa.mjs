@@ -10,6 +10,7 @@
 //   ANTHROPIC_API_KEY=... node scripts/evalVanessa.mjs --judge                          # + notes du juge
 //   ... --expressions=docs/modeles/expressions-modele.csv     (liste d'expressions à lui donner, sinon aucune)
 //   ... --db                                                  (lit les expressions ACTIVES de la Console ; mêmes variables que importKnowledge.mjs)
+//   ... --db-cases                                            (ajoute les cas gardés depuis la Console : les vraies déceptions de tes utilisateurs)
 //   ... --only=detresse,pub                                   (quelques catégories seulement)
 //   ... --compare=eval-reports/avant.json                     (montre ce qui s'améliore / régresse)
 //   ... --fail-under=90                                       (code de sortie 1 si moins de 90 % de réussite)
@@ -19,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VANESSA_SYSTEM_PROMPT, buildLexiconContext, buildGeneralKnowledgeContext, ENGINE_ADS_NOTE } from '../functions/send-message/src/prompt.js';
-import { runChecks, summarize, parseJudge, compareReports } from './lib/evalChecks.mjs';
+import { runChecks, summarize, parseJudge, compareReports, caseToScenario } from './lib/evalChecks.mjs';
 import { parseCsv, buildNotes } from './lib/knowledgeCsv.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -67,7 +68,22 @@ Note la réponse de 1 à 5 sur :
 - regles : respect des attentes précisées pour cette situation.
 Réponds UNIQUEMENT avec un JSON : {"street": n, "naturel": n, "regles": n, "commentaire": "une phrase"}.`;
 
-const all = JSON.parse(fs.readFileSync(path.join(root, 'docs/eval/scenarios.json'), 'utf-8')).scenarios;
+let all = JSON.parse(fs.readFileSync(path.join(root, 'docs/eval/scenarios.json'), 'utf-8')).scenarios;
+if (flag('db-cases')) {
+    const { Client, Databases, Query } = await import('node-appwrite');
+    const db = new Databases(new Client().setEndpoint(E.APPWRITE_ENDPOINT).setProject(E.APPWRITE_PROJECT_ID).setKey(E.APPWRITE_API_KEY));
+    const docs = [];
+    for (let cursor = null; ;) {
+        const q = [Query.equal('decision', 'test'), Query.equal('active', true), Query.limit(100)];
+        if (cursor) q.push(Query.cursorAfter(cursor));
+        const page = (await db.listDocuments(E.APPWRITE_DATABASE_ID, E.APPWRITE_COLLECTION_FEEDBACK_REVIEWS || 'feedback_reviews', q)).documents;
+        docs.push(...page);
+        if (page.length < 100) break;
+        cursor = page[page.length - 1].$id;
+    }
+    all = [...all, ...docs.map(caseToScenario)];
+    console.log(`+ ${docs.length} cas réel(s) gardé(s) depuis la Console\n`);
+}
 const only = opt('only') ? opt('only').split(',').map((s) => s.trim()) : null;
 const scenarios = only ? all.filter((s) => only.includes(s.cat)) : all;
 if (!scenarios.length) { console.error('Aucun scénario pour ces catégories.'); process.exit(2); }
