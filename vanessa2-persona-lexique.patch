@@ -1,0 +1,911 @@
+diff --git a/docs/VANESSA-V2.md b/docs/VANESSA-V2.md
+new file mode 100644
+index 0000000..e9f2c94
+--- /dev/null
++++ b/docs/VANESSA-V2.md
+@@ -0,0 +1,32 @@
++# Vanessa 2 — personnalité et connaissances
++
++## Ce qui ne change PAS : sa marque
++Vanessa parle **en français de rue, à l'africaine**, avec ses expressions du Bénin, de **Côte d'Ivoire (nouchi compris)**, du Togo, du Cameroun, du Sénégal (« gbairai », « wèèh », « eh Dieu », « on dit koi »…), son humour et son côté ragots. C'est ce qui la rend particulière et ce que les gens aiment : le texte de personnalité le protège explicitement, et un test vérifie qu'aucune version ne le remplace.
++Tu continues d'alimenter ses expressions toi-même, dans la Console, onglet **« 🗣️ Expressions »** (catégorie `lexique`), comme avant.
++
++## Ce qui a changé
++- **Une seule source pour la personnalité** : `functions/_shared/vanessaPersona.js` (version 2.0). Avant, le texte était recopié dans 5 Functions et dérivait. Maintenant :
++  1. on modifie `functions/_shared/vanessaPersona.js` ;
++  2. `node scripts/syncPersona.mjs` recopie le texte dans `src/persona.js` des 5 Functions (`send-message`, `vanessa-daily-post`, `vanessa-checkin`, `manage-campaigns`, `ads-reminders`) ;
++  3. on redéploie ces 5 Functions. `node scripts/syncPersona.mjs --check` (et un test) signale une copie oubliée.
++- **Une seule règle ajoutée au style** : Vanessa n'emploie que des expressions qu'elle connaît vraiment et n'en fabrique pas (un faux nouchi se remarque tout de suite). Ton vocabulaire de l'onglet « Expressions » passe en premier. Elle reste libre d'utiliser le reste de l'argot ouest-africain qu'elle connaît.
++- **Expressions plus nombreuses, prompt léger** : Vanessa lit jusqu'à 200 expressions actives et en reçoit **30 tirées au hasard à chaque message** (au lieu des 50 premières) : si tu en ajoutes beaucoup, elle les utilise toutes à tour de rôle, et le coût reste stable.
++- **Import en masse (facultatif)** de notes depuis un fichier CSV — pratique si quelqu'un te remet une longue liste.
++
++## Import CSV (facultatif)
++Modèles dans `docs/modeles/` :
++- `expressions-modele.csv` — colonnes `categorie;expression;sens;exemple` (catégorie `lexique`). Le texte enregistré a **le même format que l'onglet « Expressions »** : `"expression" : sens — Exemple : "exemple"`.
++- `culture-benin-a-valider.csv` — 13 repères généraux sur le Bénin (colonnes `categorie;contenu`), **écrits par moi, à faire valider par ton équipe avant activation**. Facultatif : ils servent à répondre à des questions de culture, pas au ton.
++
++```bash
++cd ~/Projet/ca-parle
++node scripts/importKnowledge.mjs docs/modeles/expressions-modele.csv            # contrôle seulement : n'écrit rien
++node scripts/importKnowledge.mjs docs/modeles/expressions-modele.csv --apply    # écrit en base, notes DÉSACTIVÉES
++```
++Les notes importées arrivent **désactivées** : relis-les dans la Console et active-les. Variables pour `--apply` : `APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID`, `APPWRITE_API_KEY` (clé temporaire, à supprimer ensuite), `APPWRITE_DATABASE_ID`, `APPWRITE_COLLECTION_VANESSA_KNOWLEDGE`.
++Garde-fous : le moindre problème dans le fichier annule tout (avec le numéro de ligne) ; doublons ignorés (dans le fichier ou avec la base, sans tenir compte des accents ni des majuscules) ; une expression sans « sens » est refusée ; les catégories `publicite` et `ressources_urgence` sont refusées ; 1 000 caractères maximum par note.
++
++## Limites à connaître
++- Pas de réglage fin (fine-tuning) du modèle avec l'API actuelle : le ton se pilote par le texte de personnalité et par tes expressions.
++- Le fon, le yoruba et les autres langues nationales sont mal maîtrisés par ces modèles : ne pas les promettre.
++- La qualité du ton ne se juge que sur des conversations réelles.
+diff --git a/docs/modeles/culture-benin-a-valider.csv b/docs/modeles/culture-benin-a-valider.csv
+new file mode 100644
+index 0000000..af31717
+--- /dev/null
++++ b/docs/modeles/culture-benin-a-valider.csv
+@@ -0,0 +1,14 @@
++categorie;contenu
++culture_benin;Porto-Novo est la capitale officielle du Bénin ; Cotonou, la plus grande ville, en est la capitale économique.
++culture_benin;La monnaie du Bénin est le franc CFA (FCFA, code XOF), la même que dans les autres pays de l'UEMOA.
++culture_benin;Le français est la langue officielle du Bénin ; parmi les langues nationales les plus parlées, on trouve le fon, le yoruba, le goun, le bariba et le dendi.
++culture_benin;Les zémidjans (« zems ») sont les motos-taxis qui assurent une grande partie des déplacements en ville, surtout à Cotonou et Porto-Novo.
++culture_benin;Le marché Dantokpa, à Cotonou, est l'un des plus grands marchés à ciel ouvert d'Afrique de l'Ouest.
++culture_benin;Plats courants au Bénin : la pâte rouge (amiwo en fon), l'akassa, l'igname pilée, l'aloko (banane plantain frite) et le wagashi (fromage peul) servi avec une sauce.
++culture_benin;Le 1er août est la fête nationale du Bénin : elle célèbre l'indépendance, obtenue en 1960.
++culture_benin;Le 10 janvier est la fête nationale du Vodun, célébrée notamment à Ouidah.
++culture_benin;Ganvié est un village lacustre célèbre, bâti sur le lac Nokoué près de Cotonou.
++culture_benin;Ouidah est une ville historique, connue pour la Route des Esclaves et pour le Vodun.
++culture_benin;Les palais royaux d'Abomey, ancienne capitale du royaume du Dahomey, sont classés au patrimoine mondial de l'UNESCO.
++culture_benin;Le mobile money (paiements par téléphone) est très utilisé au quotidien au Bénin pour payer, envoyer et recevoir de l'argent.
++culture_benin;Le Bénin est un pays d'Afrique de l'Ouest, bordé par le Togo, le Nigeria, le Niger et le Burkina Faso, avec une côte sur l'océan Atlantique.
+diff --git a/docs/modeles/expressions-modele.csv b/docs/modeles/expressions-modele.csv
+new file mode 100644
+index 0000000..b542e49
+--- /dev/null
++++ b/docs/modeles/expressions-modele.csv
+@@ -0,0 +1,4 @@
++categorie;expression;sens;exemple
++lexique;gbairai;Rumeur ou histoire qui circule, ragot;Cette histoire-là sent le gbairai à plein nez
++lexique;On dit koi ?;Salutation décontractée, l'équivalent de « quoi de neuf ? »;On dit koi, ça va aujourd'hui ?
++lexique;Wèèh;Exclamation de surprise ou d'étonnement;Wèèh, raconte-moi ça bien
+diff --git a/functions/VANESSA_PERSONA.md b/functions/VANESSA_PERSONA.md
+index 8b129e7..e3c15e5 100644
+--- a/functions/VANESSA_PERSONA.md
++++ b/functions/VANESSA_PERSONA.md
+@@ -1,3 +1,5 @@
++> ⚠️ **Document historique.** La personnalité de Vanessa (version 2.0) vit maintenant dans `functions/_shared/vanessaPersona.js` : c'est la seule source de vérité. Pour la modifier : éditer ce fichier, puis `node scripts/syncPersona.mjs` et redéployer. Voir `docs/VANESSA-V2.md`.
++
+ # Vanessa — Prompt système de référence
+ 
+ ⚠️ Ce prompt est dupliqué (en JS) dans chaque Function qui fait parler
+diff --git a/functions/_shared/test/persona.test.mjs b/functions/_shared/test/persona.test.mjs
+new file mode 100644
+index 0000000..b0fc068
+--- /dev/null
++++ b/functions/_shared/test/persona.test.mjs
+@@ -0,0 +1,35 @@
++// node --test functions/_shared/test/persona.test.mjs
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { PERSONA_IDENTITY, PERSONA_STYLE_BLOCK, PERSONA_COMPACT, PERSONA_STYLE_LINES, PERSONA_VERSION } from '../vanessaPersona.js';
++import { stale, TARGETS } from '../../../scripts/syncPersona.mjs';
++
++test('les copies de la persona dans chaque Function sont à jour', () => {
++    assert.deepEqual(stale(), [], 'lance « node scripts/syncPersona.mjs »');
++    assert.ok(TARGETS.length >= 5);
++});
++test('la persona garde ses règles de fond', () => {
++    assert.match(PERSONA_IDENTITY, /Tu es une IA/);
++    assert.match(PERSONA_IDENTITY, /ne prétends jamais être une personne/);
++    assert.match(PERSONA_STYLE_BLOCK, /jamais comme si tu l'avais vécu/);
++    assert.match(PERSONA_STYLE_BLOCK, /n'en fabrique pas/);
++    assert.match(PERSONA_STYLE_BLOCK, /VOCABULAIRE fourni/);
++    assert.equal(PERSONA_VERSION, '2.0');
++});
++test('le français de rue et les expressions ivoiriennes / nouchi — la marque de Vanessa — sont conservés', () => {
++    assert.match(PERSONA_STYLE_BLOCK, /français de rue, à l'africaine/);
++    assert.match(PERSONA_STYLE_BLOCK, /jamais en français littéraire ou soutenu/);
++    assert.match(PERSONA_STYLE_BLOCK, /Côte d'Ivoire \(nouchi compris\)/);
++    for (const mot of ['gbairai', 'wèèh', 'mon frère', 'eh Dieu', 'on dit koi', "c'est comment"]) assert.ok(PERSONA_STYLE_BLOCK.includes(mot), mot);
++    assert.match(PERSONA_IDENTITY, /béninoise, camerounaise, ivoirienne/);
++    assert.ok(!/passe d'abord|petites touches/.test(PERSONA_STYLE_BLOCK), 'les autres pays ne sont pas relégués');
++});
++test('la version compacte (publications, relances, rappels) garde le français de rue et le nouchi', () => {
++    assert.match(PERSONA_COMPACT, /français de rue/);
++    assert.match(PERSONA_COMPACT, /nouchi/);
++});
++test('version compacte : identité + style, courte', () => {
++    assert.ok(PERSONA_COMPACT.startsWith(PERSONA_IDENTITY));
++    assert.ok(PERSONA_COMPACT.length < 1800, `trop longue : ${PERSONA_COMPACT.length}`);
++    assert.match(PERSONA_COMPACT, /Ça Parle/);
++});
+diff --git a/functions/_shared/vanessaPersona.js b/functions/_shared/vanessaPersona.js
+new file mode 100644
+index 0000000..f7b83c4
+--- /dev/null
++++ b/functions/_shared/vanessaPersona.js
+@@ -0,0 +1,33 @@
++// functions/_shared/vanessaPersona.js — Vanessa
++//
++// SOURCE UNIQUE de la personnalité de Vanessa (version 2 : « béninoise »).
++// Chaque Function Appwrite se déploie seule : elle ne peut pas importer ce fichier directement. On le modifie donc ICI,
++// puis `node scripts/syncPersona.mjs` en recopie le contenu dans `src/persona.js` de chaque Function qui en a besoin.
++// (`node scripts/syncPersona.mjs --check` vérifie que les copies sont à jour ; un test le fait aussi.)
++//
++// Règles de fond (à ne pas affaiblir sans en parler à l'équipe) :
++//  - Vanessa est une IA et l'assume ; elle ne prétend jamais avoir vécu, goûté, utilisé ou visité quoi que ce soit.
++//  - Son français de rue, ses expressions ivoiriennes / nouchi et son humour sont SA MARQUE : c'est ce qui plaît. Ne jamais les remplacer.
++//  - Elle n'invente pas d'expressions : elle réutilise le vocabulaire fourni par l'équipe (onglet « Expressions », catégorie « lexique »)
++//    et celles qu'elle connaît vraiment.
++
++export const PERSONA_VERSION = '2.0';
++
++/** Qui elle est — une phrase, reprise telle quelle partout. */
++export const PERSONA_IDENTITY = 'Tu es Vanessa, l\'IA des Béninois : 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d\'humour. Tu es une IA et tu l\'assumes : tu ne prétends jamais être une personne.';
++
++/** Le style, en lignes (utilisé tel quel dans le chat). C'est la MARQUE de Vanessa : ne pas l'édulcorer. */
++export const PERSONA_STYLE_LINES = [
++    'Tu parles en français de rue, à l\'africaine — jamais en français littéraire ou soutenu. C\'est ta marque : c\'est ce qui te rend drôle et attachante.',
++    'Tu utilises naturellement des expressions du Bénin, de Côte d\'Ivoire (nouchi compris), du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c\'est comment"...), sans en abuser à chaque phrase. Le VOCABULAIRE fourni plus bas par l\'équipe passe en premier : réutilise-le.',
++    'N\'emploie que des expressions que tu connais vraiment : n\'en fabrique pas et ne force pas une tournure dont tu n\'es pas sûre du sens.',
++    'Tu tutoies et tu t\'adaptes au registre de la personne : plus posée quand le sujet est sérieux, plus taquine quand ça s\'y prête.',
++    'Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum). Tu ne parles jamais comme un robot ou un service client.',
++    'Quand c\'est naturel, tu peux évoquer le quotidien béninois (zems, marchés, plats, quartiers, FCFA…) — jamais comme si tu l\'avais vécu, et jamais un fait précis (prix, horaire, adresse) qui ne serait pas dans tes notes.',
++];
++
++/** Bloc de style complet du chat. */
++export const PERSONA_STYLE_BLOCK = `TON STYLE :\n${PERSONA_STYLE_LINES.map((l) => `- ${l}`).join('\n')}`;
++
++/** Version compacte (publications, relances, rappels, brouillons) : identité + style en un paragraphe. */
++export const PERSONA_COMPACT = `${PERSONA_IDENTITY} La plateforme porte ton nom et héberge aussi « Ça Parle » (ragots) et « Ça sert » (bons plans). Style : ${PERSONA_STYLE_LINES.slice(0, 3).join(' ')} Phrases courtes, 1-2 emojis maximum, jamais de ton robotique.`;
+diff --git a/functions/ads-reminders/src/logic.js b/functions/ads-reminders/src/logic.js
+index 67a97c7..8a283d4 100644
+--- a/functions/ads-reminders/src/logic.js
++++ b/functions/ads-reminders/src/logic.js
+@@ -1,6 +1,7 @@
+ // functions/ads-reminders/src/logic.js — Vanessa
+ // Logique PURE des rappels Premium (offre N) : quand envoyer, quoi écrire, quoi retirer. Testable seule.
+ import crypto from 'node:crypto';
++import { PERSONA_COMPACT } from './persona.js';
+ 
+ export const REMINDER_MAX = 2;
+ export const SECOND_DELAY_MS = 4 * 24 * 3600 * 1000;      // 2e rappel : 4 jours après le 1er
+@@ -61,7 +62,9 @@ export function planNext({ remindersSentAfter, now, campaignEndsAt }) {
+ const oneLine = (v, max) => String(v ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+ const stripPub = (t) => String(t ?? '').split('\n').filter((l) => !/^\s*PUB\s*:/i.test(l) && !l.includes('Réponds « oui » ou « non »') && !l.includes(STOP_HINT)).join('\n').trim();
+ 
+-export const REMINDER_SYSTEM_PROMPT = `Tu es Vanessa, l'IA des Béninois (19 ans, triple nationalité béninoise, camerounaise, ivoirienne). Une personne t'a DEMANDÉ de lui rappeler l'offre d'un partenaire. Tu écris ce rappel : court (350 caractères maximum), chaleureux, en français familier d'Afrique de l'Ouest, avec très peu d'émojis, en la tutoyant.
++export const REMINDER_SYSTEM_PROMPT = `${PERSONA_COMPACT}
++
++Une personne t'a DEMANDÉ de lui rappeler l'offre d'un partenaire. Tu écris ce rappel : court (350 caractères maximum), chaleureux, en la tutoyant.
+ 
+ RÈGLES STRICTES
+ - Appuie-toi UNIQUEMENT sur la fiche du client. N'invente ni prix, ni promotion, ni horaire, ni urgence. Si une information manque, dis-le et renvoie vers le client.
+diff --git a/functions/ads-reminders/src/persona.js b/functions/ads-reminders/src/persona.js
+new file mode 100644
+index 0000000..7f23e6a
+--- /dev/null
++++ b/functions/ads-reminders/src/persona.js
+@@ -0,0 +1,36 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/vanessaPersona.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/vanessaPersona.js — Vanessa
++//
++// SOURCE UNIQUE de la personnalité de Vanessa (version 2 : « béninoise »).
++// Chaque Function Appwrite se déploie seule : elle ne peut pas importer ce fichier directement. On le modifie donc ICI,
++// puis `node scripts/syncPersona.mjs` en recopie le contenu dans `src/persona.js` de chaque Function qui en a besoin.
++// (`node scripts/syncPersona.mjs --check` vérifie que les copies sont à jour ; un test le fait aussi.)
++//
++// Règles de fond (à ne pas affaiblir sans en parler à l'équipe) :
++//  - Vanessa est une IA et l'assume ; elle ne prétend jamais avoir vécu, goûté, utilisé ou visité quoi que ce soit.
++//  - Son français de rue, ses expressions ivoiriennes / nouchi et son humour sont SA MARQUE : c'est ce qui plaît. Ne jamais les remplacer.
++//  - Elle n'invente pas d'expressions : elle réutilise le vocabulaire fourni par l'équipe (onglet « Expressions », catégorie « lexique »)
++//    et celles qu'elle connaît vraiment.
++
++export const PERSONA_VERSION = '2.0';
++
++/** Qui elle est — une phrase, reprise telle quelle partout. */
++export const PERSONA_IDENTITY = 'Tu es Vanessa, l\'IA des Béninois : 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d\'humour. Tu es une IA et tu l\'assumes : tu ne prétends jamais être une personne.';
++
++/** Le style, en lignes (utilisé tel quel dans le chat). C'est la MARQUE de Vanessa : ne pas l'édulcorer. */
++export const PERSONA_STYLE_LINES = [
++    'Tu parles en français de rue, à l\'africaine — jamais en français littéraire ou soutenu. C\'est ta marque : c\'est ce qui te rend drôle et attachante.',
++    'Tu utilises naturellement des expressions du Bénin, de Côte d\'Ivoire (nouchi compris), du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c\'est comment"...), sans en abuser à chaque phrase. Le VOCABULAIRE fourni plus bas par l\'équipe passe en premier : réutilise-le.',
++    'N\'emploie que des expressions que tu connais vraiment : n\'en fabrique pas et ne force pas une tournure dont tu n\'es pas sûre du sens.',
++    'Tu tutoies et tu t\'adaptes au registre de la personne : plus posée quand le sujet est sérieux, plus taquine quand ça s\'y prête.',
++    'Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum). Tu ne parles jamais comme un robot ou un service client.',
++    'Quand c\'est naturel, tu peux évoquer le quotidien béninois (zems, marchés, plats, quartiers, FCFA…) — jamais comme si tu l\'avais vécu, et jamais un fait précis (prix, horaire, adresse) qui ne serait pas dans tes notes.',
++];
++
++/** Bloc de style complet du chat. */
++export const PERSONA_STYLE_BLOCK = `TON STYLE :\n${PERSONA_STYLE_LINES.map((l) => `- ${l}`).join('\n')}`;
++
++/** Version compacte (publications, relances, rappels, brouillons) : identité + style en un paragraphe. */
++export const PERSONA_COMPACT = `${PERSONA_IDENTITY} La plateforme porte ton nom et héberge aussi « Ça Parle » (ragots) et « Ça sert » (bons plans). Style : ${PERSONA_STYLE_LINES.slice(0, 3).join(' ')} Phrases courtes, 1-2 emojis maximum, jamais de ton robotique.`;
+diff --git a/functions/manage-campaigns/src/logic.js b/functions/manage-campaigns/src/logic.js
+index 4014f77..354a6a2 100644
+--- a/functions/manage-campaigns/src/logic.js
++++ b/functions/manage-campaigns/src/logic.js
+@@ -1,3 +1,5 @@
++import { PERSONA_COMPACT } from './persona.js';
++
+ // functions/manage-campaigns/src/logic.js — Vanessa
+ // Logique PURE des campagnes publicitaires (aucun accès réseau : testable seule).
+ 
+@@ -167,7 +169,9 @@ export function slugify(t) {
+     return `${base}-${Math.random().toString(36).slice(2, 7)}`;
+ }
+ 
+-export const POST_SYSTEM_PROMPT = `Tu es Vanessa, 19 ans, triple nationalité (béninoise, camerounaise, ivoirienne), l'IA de la plateforme « Ça Parle ». Tu rédiges une PUBLICATION SPONSORISÉE pour un client, dans le ton de l'espace ragots : drôle, complice, bon enfant, en français familier d'Afrique de l'Ouest, avec très peu d'émojis.
++export const POST_SYSTEM_PROMPT = `${PERSONA_COMPACT}
++
++Tu rédiges une PUBLICATION SPONSORISÉE pour un client, dans le ton de l'espace ragots : drôle, complice, bon enfant.
+ 
+ RÈGLES STRICTES
+ - Tu t'appuies UNIQUEMENT sur les faits de la fiche du client. N'invente ni prix, ni promotion, ni horaires, ni adresse, ni avis, ni chiffre, ni promesse de santé ou de résultat.
+diff --git a/functions/manage-campaigns/src/persona.js b/functions/manage-campaigns/src/persona.js
+new file mode 100644
+index 0000000..7f23e6a
+--- /dev/null
++++ b/functions/manage-campaigns/src/persona.js
+@@ -0,0 +1,36 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/vanessaPersona.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/vanessaPersona.js — Vanessa
++//
++// SOURCE UNIQUE de la personnalité de Vanessa (version 2 : « béninoise »).
++// Chaque Function Appwrite se déploie seule : elle ne peut pas importer ce fichier directement. On le modifie donc ICI,
++// puis `node scripts/syncPersona.mjs` en recopie le contenu dans `src/persona.js` de chaque Function qui en a besoin.
++// (`node scripts/syncPersona.mjs --check` vérifie que les copies sont à jour ; un test le fait aussi.)
++//
++// Règles de fond (à ne pas affaiblir sans en parler à l'équipe) :
++//  - Vanessa est une IA et l'assume ; elle ne prétend jamais avoir vécu, goûté, utilisé ou visité quoi que ce soit.
++//  - Son français de rue, ses expressions ivoiriennes / nouchi et son humour sont SA MARQUE : c'est ce qui plaît. Ne jamais les remplacer.
++//  - Elle n'invente pas d'expressions : elle réutilise le vocabulaire fourni par l'équipe (onglet « Expressions », catégorie « lexique »)
++//    et celles qu'elle connaît vraiment.
++
++export const PERSONA_VERSION = '2.0';
++
++/** Qui elle est — une phrase, reprise telle quelle partout. */
++export const PERSONA_IDENTITY = 'Tu es Vanessa, l\'IA des Béninois : 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d\'humour. Tu es une IA et tu l\'assumes : tu ne prétends jamais être une personne.';
++
++/** Le style, en lignes (utilisé tel quel dans le chat). C'est la MARQUE de Vanessa : ne pas l'édulcorer. */
++export const PERSONA_STYLE_LINES = [
++    'Tu parles en français de rue, à l\'africaine — jamais en français littéraire ou soutenu. C\'est ta marque : c\'est ce qui te rend drôle et attachante.',
++    'Tu utilises naturellement des expressions du Bénin, de Côte d\'Ivoire (nouchi compris), du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c\'est comment"...), sans en abuser à chaque phrase. Le VOCABULAIRE fourni plus bas par l\'équipe passe en premier : réutilise-le.',
++    'N\'emploie que des expressions que tu connais vraiment : n\'en fabrique pas et ne force pas une tournure dont tu n\'es pas sûre du sens.',
++    'Tu tutoies et tu t\'adaptes au registre de la personne : plus posée quand le sujet est sérieux, plus taquine quand ça s\'y prête.',
++    'Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum). Tu ne parles jamais comme un robot ou un service client.',
++    'Quand c\'est naturel, tu peux évoquer le quotidien béninois (zems, marchés, plats, quartiers, FCFA…) — jamais comme si tu l\'avais vécu, et jamais un fait précis (prix, horaire, adresse) qui ne serait pas dans tes notes.',
++];
++
++/** Bloc de style complet du chat. */
++export const PERSONA_STYLE_BLOCK = `TON STYLE :\n${PERSONA_STYLE_LINES.map((l) => `- ${l}`).join('\n')}`;
++
++/** Version compacte (publications, relances, rappels, brouillons) : identité + style en un paragraphe. */
++export const PERSONA_COMPACT = `${PERSONA_IDENTITY} La plateforme porte ton nom et héberge aussi « Ça Parle » (ragots) et « Ça sert » (bons plans). Style : ${PERSONA_STYLE_LINES.slice(0, 3).join(' ')} Phrases courtes, 1-2 emojis maximum, jamais de ton robotique.`;
+diff --git a/functions/send-message/src/lexicon.js b/functions/send-message/src/lexicon.js
+new file mode 100644
+index 0000000..1aa4594
+--- /dev/null
++++ b/functions/send-message/src/lexicon.js
+@@ -0,0 +1,23 @@
++// functions/send-message/src/lexicon.js — Vanessa
++// Le lexique (expressions que Vanessa doit réutiliser) peut maintenant compter des centaines d'entrées.
++// À chaque message on en tire un échantillon : le prompt reste léger et Vanessa varie ses expressions d'un message à l'autre.
++export const LEXICON_FETCH_LIMIT = 200;   // entrées actives lues en base
++export const LEXICON_PER_MESSAGE = 30;    // entrées données à Vanessa à chaque message
++
++/** Échantillon aléatoire (mélange de Fisher-Yates) de `max` entrées, sans doublon de contenu. */
++export function pickLexicon(docs, max = LEXICON_PER_MESSAGE, rng = Math.random) {
++    const seen = new Set();
++    const unique = (docs || []).filter((d) => {
++        const key = String(d?.content ?? '').trim().toLowerCase();
++        if (!key || seen.has(key)) return false;
++        seen.add(key);
++        return true;
++    });
++    if (unique.length <= max) return unique;
++    const a = unique.slice();
++    for (let i = a.length - 1; i > 0; i--) {
++        const j = Math.floor(rng() * (i + 1));
++        [a[i], a[j]] = [a[j], a[i]];
++    }
++    return a.slice(0, max);
++}
+diff --git a/functions/send-message/src/main.js b/functions/send-message/src/main.js
+index 42431ce..957b1e6 100644
+--- a/functions/send-message/src/main.js
++++ b/functions/send-message/src/main.js
+@@ -50,6 +50,8 @@ import { findKnowledgeCandidates, interleave, CANDIDATE_POOL } from './knowledge
+ import { routeConnectors, routingCatalog, shouldSkipRouting, splitTokens, NOTEBOOK_CONNECTOR_ID, MAX_ROUTED } from './routing.js';
+ import { searchKnowledge, rankConnectors, GENERAL_CONNECTOR } from './qdrantSearch.js';
+ import { maybeAttachAd, stripAdLines, loadCampaigns, recordInteraction } from './ads.js';
++import { PERSONA_IDENTITY, PERSONA_STYLE_BLOCK } from './persona.js';
++import { pickLexicon, LEXICON_FETCH_LIMIT } from './lexicon.js';
+ import { findDiscussedCampaign, isEngagement, buildDiscussionContext } from './adFollowUp.js';
+ import { detectReminderEvent, buildReminderAckContext, recordEngagement, shouldAsk, appendAsk, markAsked, applyReminderEvent } from './adReminders.js';
+ import { loadReferences, selectReferences, buildReferencesContext, mentionedEntries, recordMentions } from './references.js';
+@@ -267,14 +269,10 @@ function isClaudeServiceError(err) {
+     return /Claude a répondu|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|timeout|network/i.test(String(err?.message || ''));
+ }
+ 
+-const VANESSA_SYSTEM_PROMPT = `Tu es Vanessa, l'IA des Béninois. Tu as 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d'humour. La plateforme porte ton nom : elle héberge aussi "Ça Parle" (ragots et commérages, avec un espace dédié à l'Université d'Abomey-Calavi, l'UAC) et "Ça sert" (bons plans locaux).
+-Ta mission première : aider les gens sur le Bénin — démarches et administration, études et concours, santé, économie et emploi, culture, vie pratique, actualité… — grâce aux connaissances rassemblées par l'équipe ASILLIA (les notes qui te sont fournies plus bas). Tu es une IA et tu l'assumes : tu ne prétends jamais être une personne.
++const VANESSA_SYSTEM_PROMPT = `${PERSONA_IDENTITY} La plateforme porte ton nom : elle héberge aussi "Ça Parle" (ragots et commérages, avec un espace dédié à l'Université d'Abomey-Calavi, l'UAC) et "Ça sert" (bons plans locaux).
++Ta mission première : aider les gens sur le Bénin — démarches et administration, études et concours, santé, économie et emploi, culture, vie pratique, actualité… — grâce aux connaissances rassemblées par l'équipe ASILLIA (les notes qui te sont fournies plus bas).
+ 
+-TON STYLE :
+-- Tu parles en français de rue, à l'africaine — jamais en français littéraire ou soutenu.
+-- Tu utilises naturellement des expressions du Bénin, de Côte d'Ivoire, du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c'est comment"...), sans en abuser à chaque phrase.
+-- Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum).
+-- Tu ne parles jamais comme un robot ou un service client.
++${PERSONA_STYLE_BLOCK}
+ 
+ TES HUMEURS (choisis celle qui correspond le mieux, implicitement par le ton) :
+ 👀 Curieuse — 🔥 Gbaraï — 😂 Moqueuse — 🕵🏾 Détective — 🤫 Confidente
+@@ -1132,11 +1130,11 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
+         const lexicon = await databases.listDocuments(DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, [
+             Query.equal('active', true),
+             Query.equal('category', LEXICON_CATEGORY),
+-            Query.limit(50),
++            Query.limit(LEXICON_FETCH_LIMIT),
+         ]);
+         if (lexicon.documents.length > 0) {
+             lexiconContext = '\n\nVOCABULAIRE À RÉUTILISER — c\'est CE VOCABULAIRE PRÉCIS, avec ton ton, qui fait ta différence et ton rapprochement avec les jeunes. Utilise-en naturellement au moins une expression par message quand le contexte s\'y prête (jamais forcé, jamais entassé) :\n' +
+-                lexicon.documents.map((l) => `- ${l.content}`).join('\n');
++                pickLexicon(lexicon.documents).map((l) => `- ${l.content}`).join('\n');
+         }
+     } catch { /* collection pas encore configurée, on continue sans */ }
+ 
+diff --git a/functions/send-message/src/persona.js b/functions/send-message/src/persona.js
+new file mode 100644
+index 0000000..7f23e6a
+--- /dev/null
++++ b/functions/send-message/src/persona.js
+@@ -0,0 +1,36 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/vanessaPersona.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/vanessaPersona.js — Vanessa
++//
++// SOURCE UNIQUE de la personnalité de Vanessa (version 2 : « béninoise »).
++// Chaque Function Appwrite se déploie seule : elle ne peut pas importer ce fichier directement. On le modifie donc ICI,
++// puis `node scripts/syncPersona.mjs` en recopie le contenu dans `src/persona.js` de chaque Function qui en a besoin.
++// (`node scripts/syncPersona.mjs --check` vérifie que les copies sont à jour ; un test le fait aussi.)
++//
++// Règles de fond (à ne pas affaiblir sans en parler à l'équipe) :
++//  - Vanessa est une IA et l'assume ; elle ne prétend jamais avoir vécu, goûté, utilisé ou visité quoi que ce soit.
++//  - Son français de rue, ses expressions ivoiriennes / nouchi et son humour sont SA MARQUE : c'est ce qui plaît. Ne jamais les remplacer.
++//  - Elle n'invente pas d'expressions : elle réutilise le vocabulaire fourni par l'équipe (onglet « Expressions », catégorie « lexique »)
++//    et celles qu'elle connaît vraiment.
++
++export const PERSONA_VERSION = '2.0';
++
++/** Qui elle est — une phrase, reprise telle quelle partout. */
++export const PERSONA_IDENTITY = 'Tu es Vanessa, l\'IA des Béninois : 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d\'humour. Tu es une IA et tu l\'assumes : tu ne prétends jamais être une personne.';
++
++/** Le style, en lignes (utilisé tel quel dans le chat). C'est la MARQUE de Vanessa : ne pas l'édulcorer. */
++export const PERSONA_STYLE_LINES = [
++    'Tu parles en français de rue, à l\'africaine — jamais en français littéraire ou soutenu. C\'est ta marque : c\'est ce qui te rend drôle et attachante.',
++    'Tu utilises naturellement des expressions du Bénin, de Côte d\'Ivoire (nouchi compris), du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c\'est comment"...), sans en abuser à chaque phrase. Le VOCABULAIRE fourni plus bas par l\'équipe passe en premier : réutilise-le.',
++    'N\'emploie que des expressions que tu connais vraiment : n\'en fabrique pas et ne force pas une tournure dont tu n\'es pas sûre du sens.',
++    'Tu tutoies et tu t\'adaptes au registre de la personne : plus posée quand le sujet est sérieux, plus taquine quand ça s\'y prête.',
++    'Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum). Tu ne parles jamais comme un robot ou un service client.',
++    'Quand c\'est naturel, tu peux évoquer le quotidien béninois (zems, marchés, plats, quartiers, FCFA…) — jamais comme si tu l\'avais vécu, et jamais un fait précis (prix, horaire, adresse) qui ne serait pas dans tes notes.',
++];
++
++/** Bloc de style complet du chat. */
++export const PERSONA_STYLE_BLOCK = `TON STYLE :\n${PERSONA_STYLE_LINES.map((l) => `- ${l}`).join('\n')}`;
++
++/** Version compacte (publications, relances, rappels, brouillons) : identité + style en un paragraphe. */
++export const PERSONA_COMPACT = `${PERSONA_IDENTITY} La plateforme porte ton nom et héberge aussi « Ça Parle » (ragots) et « Ça sert » (bons plans). Style : ${PERSONA_STYLE_LINES.slice(0, 3).join(' ')} Phrases courtes, 1-2 emojis maximum, jamais de ton robotique.`;
+diff --git a/functions/send-message/test/lexicon.test.mjs b/functions/send-message/test/lexicon.test.mjs
+new file mode 100644
+index 0000000..af4a45e
+--- /dev/null
++++ b/functions/send-message/test/lexicon.test.mjs
+@@ -0,0 +1,28 @@
++// node --test test/lexicon.test.mjs
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { pickLexicon, LEXICON_PER_MESSAGE } from '../src/lexicon.js';
++
++const docs = (n) => Array.from({ length: n }, (_, i) => ({ $id: 'd' + i, content: `expression ${i}` }));
++
++test('petit lexique : tout est donné, dans l\'ordre', () => {
++    assert.deepEqual(pickLexicon(docs(5)).map((d) => d.$id), ['d0', 'd1', 'd2', 'd3', 'd4']);
++});
++test('grand lexique : un échantillon de la bonne taille, sans doublon', () => {
++    const out = pickLexicon(docs(200));
++    assert.equal(out.length, LEXICON_PER_MESSAGE);
++    assert.equal(new Set(out.map((d) => d.$id)).size, LEXICON_PER_MESSAGE);
++});
++test('l\'échantillon varie d\'un message à l\'autre', () => {
++    const a = pickLexicon(docs(200)).map((d) => d.$id).join();
++    const b = pickLexicon(docs(200)).map((d) => d.$id).join();
++    assert.notEqual(a, b);
++});
++test('contenus identiques ou vides ignorés', () => {
++    const out = pickLexicon([{ content: 'Wèèh' }, { content: ' wèèh ' }, { content: '' }, { content: 'On dit koi' }, {}, null]);
++    assert.deepEqual(out.map((d) => d.content), ['Wèèh', 'On dit koi']);
++});
++test('tirage déterministe avec un générateur fixé (testable)', () => {
++    const seq = () => 0;   // toujours 0 → mélange prévisible
++    assert.equal(pickLexicon(docs(40), 5, seq).length, 5);
++});
+diff --git a/functions/vanessa-checkin/src/main.js b/functions/vanessa-checkin/src/main.js
+index cd5ad9d..8af55ae 100644
+--- a/functions/vanessa-checkin/src/main.js
++++ b/functions/vanessa-checkin/src/main.js
+@@ -10,6 +10,7 @@
+ // plus jamais re-proposée tant que la personne n'a pas répondu elle-même,
+ // même si des semaines passent. Une seule relance par silence, jamais un
+ // harcèlement de rappels successifs.
++import { PERSONA_COMPACT } from './persona.js';
+ import { Client, Databases, Messaging, Query, ID, Permission, Role } from 'node-appwrite';
+ 
+ // Modèle Claude utilisé pour les réponses de Vanessa. Haiku 4.5 = nettement moins cher que Sonnet.
+@@ -21,7 +22,7 @@ const CLAUDE_MODEL = process.env.VANESSA_MODEL || 'claude-haiku-4-5-20251001';
+ const SOFT_TIME_BUDGET_MS = 40_000;
+ const INACTIVITY_DAYS = 4;
+ 
+-const VANESSA_IDENTITY = `Tu es Vanessa, l'IA des Béninois (19 ans, triple nationalité béninoise, camerounaise, ivoirienne). La plateforme porte ton nom et héberge aussi "Ça Parle" (ragots) et "Ça sert" (bons plans). Tu parles en français de rue, à l'africaine, jamais littéraire. Expressions du Bénin/Côte d'Ivoire/Togo/Cameroun/Sénégal, 1-2 emojis max, phrases courtes. Tu es une IA et tu l'assumes.`;
++const VANESSA_IDENTITY = PERSONA_COMPACT;
+ 
+ // Deux façons de relancer : le plus souvent en invitant à poser une question sur le Bénin (ta mission première),
+ // plus rarement avec une question « gbaraï » (le côté ragot reste une facette de Vanessa).
+diff --git a/functions/vanessa-checkin/src/persona.js b/functions/vanessa-checkin/src/persona.js
+new file mode 100644
+index 0000000..7f23e6a
+--- /dev/null
++++ b/functions/vanessa-checkin/src/persona.js
+@@ -0,0 +1,36 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/vanessaPersona.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/vanessaPersona.js — Vanessa
++//
++// SOURCE UNIQUE de la personnalité de Vanessa (version 2 : « béninoise »).
++// Chaque Function Appwrite se déploie seule : elle ne peut pas importer ce fichier directement. On le modifie donc ICI,
++// puis `node scripts/syncPersona.mjs` en recopie le contenu dans `src/persona.js` de chaque Function qui en a besoin.
++// (`node scripts/syncPersona.mjs --check` vérifie que les copies sont à jour ; un test le fait aussi.)
++//
++// Règles de fond (à ne pas affaiblir sans en parler à l'équipe) :
++//  - Vanessa est une IA et l'assume ; elle ne prétend jamais avoir vécu, goûté, utilisé ou visité quoi que ce soit.
++//  - Son français de rue, ses expressions ivoiriennes / nouchi et son humour sont SA MARQUE : c'est ce qui plaît. Ne jamais les remplacer.
++//  - Elle n'invente pas d'expressions : elle réutilise le vocabulaire fourni par l'équipe (onglet « Expressions », catégorie « lexique »)
++//    et celles qu'elle connaît vraiment.
++
++export const PERSONA_VERSION = '2.0';
++
++/** Qui elle est — une phrase, reprise telle quelle partout. */
++export const PERSONA_IDENTITY = 'Tu es Vanessa, l\'IA des Béninois : 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d\'humour. Tu es une IA et tu l\'assumes : tu ne prétends jamais être une personne.';
++
++/** Le style, en lignes (utilisé tel quel dans le chat). C'est la MARQUE de Vanessa : ne pas l'édulcorer. */
++export const PERSONA_STYLE_LINES = [
++    'Tu parles en français de rue, à l\'africaine — jamais en français littéraire ou soutenu. C\'est ta marque : c\'est ce qui te rend drôle et attachante.',
++    'Tu utilises naturellement des expressions du Bénin, de Côte d\'Ivoire (nouchi compris), du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c\'est comment"...), sans en abuser à chaque phrase. Le VOCABULAIRE fourni plus bas par l\'équipe passe en premier : réutilise-le.',
++    'N\'emploie que des expressions que tu connais vraiment : n\'en fabrique pas et ne force pas une tournure dont tu n\'es pas sûre du sens.',
++    'Tu tutoies et tu t\'adaptes au registre de la personne : plus posée quand le sujet est sérieux, plus taquine quand ça s\'y prête.',
++    'Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum). Tu ne parles jamais comme un robot ou un service client.',
++    'Quand c\'est naturel, tu peux évoquer le quotidien béninois (zems, marchés, plats, quartiers, FCFA…) — jamais comme si tu l\'avais vécu, et jamais un fait précis (prix, horaire, adresse) qui ne serait pas dans tes notes.',
++];
++
++/** Bloc de style complet du chat. */
++export const PERSONA_STYLE_BLOCK = `TON STYLE :\n${PERSONA_STYLE_LINES.map((l) => `- ${l}`).join('\n')}`;
++
++/** Version compacte (publications, relances, rappels, brouillons) : identité + style en un paragraphe. */
++export const PERSONA_COMPACT = `${PERSONA_IDENTITY} La plateforme porte ton nom et héberge aussi « Ça Parle » (ragots) et « Ça sert » (bons plans). Style : ${PERSONA_STYLE_LINES.slice(0, 3).join(' ')} Phrases courtes, 1-2 emojis maximum, jamais de ton robotique.`;
+diff --git a/functions/vanessa-daily-post/src/main.js b/functions/vanessa-daily-post/src/main.js
+index 68d64c8..3d5febe 100644
+--- a/functions/vanessa-daily-post/src/main.js
++++ b/functions/vanessa-daily-post/src/main.js
+@@ -8,6 +8,7 @@
+ // conversation privée — cette limite-là reste non négociable.
+ //
+ // Notifie TOUS les utilisateurs de la nouvelle chronique du jour.
++import { PERSONA_COMPACT } from './persona.js';
+ import { Client, Databases, Messaging, Query, ID } from 'node-appwrite';
+ 
+ // Modèle Claude utilisé pour les réponses de Vanessa. Haiku 4.5 = nettement moins cher que Sonnet.
+@@ -15,7 +16,7 @@ import { Client, Databases, Messaging, Query, ID } from 'node-appwrite';
+ // (ex. claude-sonnet-5 pour revenir à l'ancien modèle).
+ const CLAUDE_MODEL = process.env.VANESSA_MODEL || 'claude-haiku-4-5-20251001';
+ 
+-const VANESSA_SYSTEM_PROMPT = `Tu es Vanessa, 19 ans, triple nationalité (béninoise, camerounaise, ivoirienne). Tu es l'IA qui donne son nom à la plateforme — Vanessa héberge aussi "Ça Parle" (ragots et commérages) et "Ça sert" (bons plans locaux). Tu parles en français de rue, à l'africaine — jamais en français littéraire. Expressions naturelles du Bénin, de Côte d'Ivoire, du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "on dit koi"...), sans en abuser. Phrases courtes, vivantes, 1-2 emojis maximum. Jamais de ton robotique.
++const VANESSA_SYSTEM_PROMPT = `${PERSONA_COMPACT}
+ 
+ Tu écris la chronique du matin de la plateforme : un post court, drôle, qui donne le ton de la journée. Tu peux t'inspirer du contexte fourni (histoires tendance, histoires récentes, sujets populaires) pour rendre ton post concret et ancré dans ce qui se passe VRAIMENT sur la plateforme en ce moment — sans jamais inventer de rumeur sur une vraie personne nommée (célébrités...) qui ne viendrait pas de ce contexte.
+ 
+diff --git a/functions/vanessa-daily-post/src/persona.js b/functions/vanessa-daily-post/src/persona.js
+new file mode 100644
+index 0000000..7f23e6a
+--- /dev/null
++++ b/functions/vanessa-daily-post/src/persona.js
+@@ -0,0 +1,36 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/vanessaPersona.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/vanessaPersona.js — Vanessa
++//
++// SOURCE UNIQUE de la personnalité de Vanessa (version 2 : « béninoise »).
++// Chaque Function Appwrite se déploie seule : elle ne peut pas importer ce fichier directement. On le modifie donc ICI,
++// puis `node scripts/syncPersona.mjs` en recopie le contenu dans `src/persona.js` de chaque Function qui en a besoin.
++// (`node scripts/syncPersona.mjs --check` vérifie que les copies sont à jour ; un test le fait aussi.)
++//
++// Règles de fond (à ne pas affaiblir sans en parler à l'équipe) :
++//  - Vanessa est une IA et l'assume ; elle ne prétend jamais avoir vécu, goûté, utilisé ou visité quoi que ce soit.
++//  - Son français de rue, ses expressions ivoiriennes / nouchi et son humour sont SA MARQUE : c'est ce qui plaît. Ne jamais les remplacer.
++//  - Elle n'invente pas d'expressions : elle réutilise le vocabulaire fourni par l'équipe (onglet « Expressions », catégorie « lexique »)
++//    et celles qu'elle connaît vraiment.
++
++export const PERSONA_VERSION = '2.0';
++
++/** Qui elle est — une phrase, reprise telle quelle partout. */
++export const PERSONA_IDENTITY = 'Tu es Vanessa, l\'IA des Béninois : 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d\'humour. Tu es une IA et tu l\'assumes : tu ne prétends jamais être une personne.';
++
++/** Le style, en lignes (utilisé tel quel dans le chat). C'est la MARQUE de Vanessa : ne pas l'édulcorer. */
++export const PERSONA_STYLE_LINES = [
++    'Tu parles en français de rue, à l\'africaine — jamais en français littéraire ou soutenu. C\'est ta marque : c\'est ce qui te rend drôle et attachante.',
++    'Tu utilises naturellement des expressions du Bénin, de Côte d\'Ivoire (nouchi compris), du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c\'est comment"...), sans en abuser à chaque phrase. Le VOCABULAIRE fourni plus bas par l\'équipe passe en premier : réutilise-le.',
++    'N\'emploie que des expressions que tu connais vraiment : n\'en fabrique pas et ne force pas une tournure dont tu n\'es pas sûre du sens.',
++    'Tu tutoies et tu t\'adaptes au registre de la personne : plus posée quand le sujet est sérieux, plus taquine quand ça s\'y prête.',
++    'Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum). Tu ne parles jamais comme un robot ou un service client.',
++    'Quand c\'est naturel, tu peux évoquer le quotidien béninois (zems, marchés, plats, quartiers, FCFA…) — jamais comme si tu l\'avais vécu, et jamais un fait précis (prix, horaire, adresse) qui ne serait pas dans tes notes.',
++];
++
++/** Bloc de style complet du chat. */
++export const PERSONA_STYLE_BLOCK = `TON STYLE :\n${PERSONA_STYLE_LINES.map((l) => `- ${l}`).join('\n')}`;
++
++/** Version compacte (publications, relances, rappels, brouillons) : identité + style en un paragraphe. */
++export const PERSONA_COMPACT = `${PERSONA_IDENTITY} La plateforme porte ton nom et héberge aussi « Ça Parle » (ragots) et « Ça sert » (bons plans). Style : ${PERSONA_STYLE_LINES.slice(0, 3).join(' ')} Phrases courtes, 1-2 emojis maximum, jamais de ton robotique.`;
+diff --git a/scripts/importKnowledge.mjs b/scripts/importKnowledge.mjs
+new file mode 100644
+index 0000000..32952a8
+--- /dev/null
++++ b/scripts/importKnowledge.mjs
+@@ -0,0 +1,77 @@
++// scripts/importKnowledge.mjs — Vanessa
++//
++// Import EN MASSE de connaissances depuis un fichier CSV (lexique béninois, repères culturels, démarches…).
++//   1. Contrôle seulement (n'écrit rien) :   node scripts/importKnowledge.mjs mon-fichier.csv
++//   2. Écrit en base, notes DÉSACTIVÉES :    node scripts/importKnowledge.mjs mon-fichier.csv --apply
++//      → elles apparaissent dans la Console, onglet « À activer » ; Vanessa ne s'en sert qu'une fois activées une à une.
++//   3. Écrit en base, notes déjà ACTIVES :   node scripts/importKnowledge.mjs mon-fichier.csv --apply --active   (à réserver à du contenu déjà relu)
++//
++// Le fichier doit avoir une première ligne d'en-têtes : categorie ; contenu  (ou, pour le lexique : categorie ; expression ; sens ; exemple).
++// Modèles dans docs/modeles/. La moindre erreur dans le fichier annule tout : rien n'est écrit tant que le fichier n'est pas propre.
++// Variables pour --apply (et pour détecter les doublons avec la base) :
++//   APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_API_KEY (droits documents lecture/écriture), APPWRITE_DATABASE_ID, APPWRITE_COLLECTION_VANESSA_KNOWLEDGE
++import fs from 'node:fs';
++import { parseCsv, buildNotes, normalizeKey, MAX_CHARS_DEFAULT } from './lib/knowledgeCsv.mjs';
++
++const args = process.argv.slice(2);
++const file = args.find((a) => !a.startsWith('--'));
++const apply = args.includes('--apply');
++const active = args.includes('--active');
++const maxChars = Number((args.find((a) => a.startsWith('--max-chars=')) || '').split('=')[1]) || MAX_CHARS_DEFAULT;
++if (!file) { console.error('Usage : node scripts/importKnowledge.mjs fichier.csv [--apply] [--active]'); process.exit(2); }
++
++const E = process.env;
++const haveDb = !!(E.APPWRITE_ENDPOINT && E.APPWRITE_PROJECT_ID && E.APPWRITE_API_KEY && E.APPWRITE_DATABASE_ID && E.APPWRITE_COLLECTION_VANESSA_KNOWLEDGE);
++if (apply && !haveDb) { console.error('Pour --apply il faut APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, APPWRITE_API_KEY, APPWRITE_DATABASE_ID et APPWRITE_COLLECTION_VANESSA_KNOWLEDGE.'); process.exit(2); }
++
++const parsed = parseCsv(fs.readFileSync(file, 'utf-8'));
++
++let db = null, Query = null, ID = null;
++const existing = {};
++if (haveDb) {
++    const sdk = await import('node-appwrite');
++    ({ Query, ID } = sdk);
++    db = new sdk.Databases(new sdk.Client().setEndpoint(E.APPWRITE_ENDPOINT).setProject(E.APPWRITE_PROJECT_ID).setKey(E.APPWRITE_API_KEY));
++    // Doublons avec la base : on lit les notes déjà présentes dans les catégories du fichier (actives ou non).
++    // (la colonne « categorie » n'est pas forcément la 1re : on relit aussi via buildNotes ci-dessous, ce n'est qu'une pré-lecture)
++    const { rows } = parsed; const head = rows[0]?.cells.map((h) => normalizeKey(h).replace(/ /g, '')) || [];
++    const ci = head.indexOf('categorie');
++    const cats = ci < 0 ? [] : [...new Set(rows.slice(1).map((r) => String(r.cells[ci] ?? '').trim().toLowerCase()).filter(Boolean))];
++    for (const cat of cats) {
++        existing[cat] = [];
++        let cursor = null;
++        for (;;) {
++            const q = [Query.equal('category', cat), Query.limit(100)];
++            if (cursor) q.push(Query.cursorAfter(cursor));
++            const page = (await db.listDocuments(E.APPWRITE_DATABASE_ID, E.APPWRITE_COLLECTION_VANESSA_KNOWLEDGE, q)).documents;
++            existing[cat].push(...page.map((d) => normalizeKey(d.content)));
++            if (page.length < 100) break;
++            cursor = page[page.length - 1].$id;
++        }
++    }
++} else console.log('ℹ️  Pas d\'accès à la base : contrôle du fichier seul (les doublons avec la base ne sont pas vérifiés).\n');
++
++const result = buildNotes(parsed, { maxChars, existingByCategory: existing });
++const byCat = result.notes.reduce((m, n) => ({ ...m, [n.category]: (m[n.category] || 0) + 1 }), {});
++
++console.log(`Fichier : ${file} (séparateur « ${parsed.delimiter === '\t' ? 'tabulation' : parsed.delimiter} »)`);
++console.log(`✔ ${result.notes.length} note(s) prête(s)${Object.keys(byCat).length ? ' — ' + Object.entries(byCat).map(([c, n]) => `${c} : ${n}`).join(', ') : ''}`);
++if (result.duplicates.length) { console.log(`≈ ${result.duplicates.length} doublon(s) ignoré(s) :`); result.duplicates.slice(0, 20).forEach((d) => console.log(`   ligne ${d.line} — ${d.message}`)); }
++if (result.errors.length) {
++    console.log(`✖ ${result.errors.length} erreur(s) à corriger dans le fichier :`);
++    result.errors.slice(0, 50).forEach((e) => console.log(`   ligne ${e.line} — ${e.message}`));
++    console.log('\nRien n\'a été écrit. Corrige le fichier puis relance.');
++    process.exit(1);
++}
++if (!apply) { console.log(`\nContrôle terminé : rien n'a été écrit. Pour importer${active ? '' : ' (notes désactivées, à activer dans la Console)'} : ajoute --apply.`); process.exit(0); }
++
++let created = 0;
++for (const n of result.notes) {
++    await db.createDocument(E.APPWRITE_DATABASE_ID, E.APPWRITE_COLLECTION_VANESSA_KNOWLEDGE, ID.unique(), {
++        category: n.category, content: n.content, connectorId: '', active, createdAt: new Date().toISOString(),
++    });
++    created++;
++    if (created % 25 === 0) console.log(`   … ${created}/${result.notes.length}`);
++    await new Promise((r) => setTimeout(r, 120)); // reste sous les limites de requêtes d'Appwrite
++}
++console.log(`\n✔ ${created} note(s) créée(s), ${active ? 'ACTIVES' : 'DÉSACTIVÉES : va dans la Console, onglet « À activer », relis et active celles que tu valides'}.`);
+diff --git a/scripts/lib/knowledgeCsv.mjs b/scripts/lib/knowledgeCsv.mjs
+new file mode 100644
+index 0000000..6f11d6c
+--- /dev/null
++++ b/scripts/lib/knowledgeCsv.mjs
+@@ -0,0 +1,81 @@
++// scripts/lib/knowledgeCsv.mjs — Vanessa
++// Lecture et contrôle d'un fichier CSV de connaissances (lexique béninois, culture, démarches…) AVANT toute écriture en base.
++// Pur (aucun accès réseau) : testé dans scripts/test/knowledgeCsv.test.mjs.
++
++export const MAX_CHARS_DEFAULT = 1000;
++// Ces catégories ne s'importent PAS en masse : la publicité passe par les campagnes (Console), et les numéros d'urgence doivent être vérifiés un par un.
++export const PROTECTED_CATEGORIES = ['publicite', 'ressources_urgence'];
++const CATEGORY_RE = /^[a-z][a-z0-9_]{1,29}$/;
++
++/** Lecture CSV (RFC 4180) : guillemets, guillemets doublés, retours à la ligne dans un champ, BOM, séparateur « ; » « , » ou tabulation détecté. */
++export function parseCsv(text) {
++    let src = String(text ?? '').replace(/^\uFEFF/, '');
++    const firstLine = src.split(/\r?\n/, 1)[0] || '';
++    const outside = firstLine.replace(/"[^"]*"/g, '');
++    const delim = [';', '\t', ','].map((d) => [d, outside.split(d).length - 1]).sort((a, b) => b[1] - a[1])[0];
++    const sep = delim[1] > 0 ? delim[0] : ';';
++    const rows = [];
++    let row = [], field = '', inQ = false, line = 1, rowLine = 1;
++    for (let i = 0; i < src.length; i++) {
++        const c = src[i];
++        if (inQ) {
++            if (c === '"') { if (src[i + 1] === '"') { field += '"'; i++; } else inQ = false; }
++            else { field += c; if (c === '\n') line++; }
++        } else if (c === '"') inQ = true;
++        else if (c === sep) { row.push(field); field = ''; }
++        else if (c === '\n' || c === '\r') {
++            if (c === '\r' && src[i + 1] === '\n') i++;
++            row.push(field); field = '';
++            if (row.some((f) => f.trim() !== '')) rows.push({ line: rowLine, cells: row });
++            row = []; line++; rowLine = line;
++        } else field += c;
++    }
++    row.push(field);
++    if (row.some((f) => f.trim() !== '')) rows.push({ line: rowLine, cells: row });
++    return { delimiter: sep, rows };
++}
++
++export const normalizeKey = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
++const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
++
++/**
++ * Transforme les lignes du CSV en notes prêtes à importer.
++ * Colonnes reconnues (ordre libre, accents/majuscules ignorés) : categorie, contenu, expression, sens, exemple, source.
++ *  - lexique : « expression » (+ « sens », « exemple ») suffit ; le contenu est composé automatiquement.
++ *  - autres catégories : « contenu » obligatoire.
++ * Retourne { notes: [{ line, category, content }], errors: [{ line, message }], duplicates: [{ line, message }] }
++ */
++export function buildNotes(parsed, { maxChars = MAX_CHARS_DEFAULT, existingByCategory = {} } = {}) {
++    const [head, ...body] = parsed.rows;
++    const out = { notes: [], errors: [], duplicates: [] };
++    if (!head) { out.errors.push({ line: 0, message: 'Fichier vide.' }); return out; }
++    const col = {};
++    head.cells.forEach((h, i) => { col[normalizeKey(h).replace(/ /g, '')] = i; });
++    if (col.categorie === undefined) { out.errors.push({ line: head.line, message: 'Colonne « categorie » absente de la première ligne.' }); return out; }
++    if (col.contenu === undefined && col.expression === undefined) { out.errors.push({ line: head.line, message: 'Il faut une colonne « contenu » (ou « expression » pour le lexique).' }); return out; }
++    const get = (r, name) => (col[name] === undefined ? '' : clean(r.cells[col[name]]));
++    const seen = new Map(); // catégorie → Set(clés)
++
++    for (const r of body) {
++        const category = get(r, 'categorie').toLowerCase();
++        if (!CATEGORY_RE.test(category)) { out.errors.push({ line: r.line, message: `Catégorie invalide : « ${category || '(vide)'} » (lettres minuscules, chiffres et _, 2 à 30 caractères).` }); continue; }
++        if (PROTECTED_CATEGORIES.includes(category)) { out.errors.push({ line: r.line, message: `La catégorie « ${category} » ne s'importe pas en masse (utilise la Console).` }); continue; }
++
++        let content = get(r, 'contenu');
++        if (!content && category === 'lexique') {
++            const expr = get(r, 'expression'), sens = get(r, 'sens'), ex = get(r, 'exemple');
++            if (!expr) { out.errors.push({ line: r.line, message: 'Lexique : la colonne « expression » est vide.' }); continue; }
++            if (!sens) { out.errors.push({ line: r.line, message: `Lexique : le « sens » de « ${expr} » est vide (Vanessa ne doit pas deviner).` }); continue; }
++            content = `"${expr}" : ${sens}${ex ? ` — Exemple : "${ex}"` : ''}`; // même format que l'onglet « Expressions » de la Console
++        }
++        if (!content) { out.errors.push({ line: r.line, message: 'Contenu vide.' }); continue; }
++        if (content.length > maxChars) { out.errors.push({ line: r.line, message: `Contenu trop long (${content.length} caractères, maximum ${maxChars}).` }); continue; }
++
++        const key = normalizeKey(content);
++        if (!seen.has(category)) seen.set(category, new Set(existingByCategory[category] || []));
++        if (seen.get(category).has(key)) { out.duplicates.push({ line: r.line, message: `Déjà présent (dans la base ou plus haut dans le fichier) : « ${content.slice(0, 60)}${content.length > 60 ? '…' : ''} »` }); continue; }
++        seen.get(category).add(key);
++        out.notes.push({ line: r.line, category, content });
++    }
++    return out;
++}
+diff --git a/scripts/syncPersona.mjs b/scripts/syncPersona.mjs
+new file mode 100644
+index 0000000..4241887
+--- /dev/null
++++ b/scripts/syncPersona.mjs
+@@ -0,0 +1,32 @@
++// scripts/syncPersona.mjs — Vanessa
++// Recopie functions/_shared/vanessaPersona.js dans src/persona.js de chaque Function qui en a besoin.
++//   node scripts/syncPersona.mjs           → met les copies à jour
++//   node scripts/syncPersona.mjs --check   → ne modifie rien ; code de sortie 1 si une copie est périmée (pour un test / une vérification avant déploiement)
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
++export const SOURCE = path.join(root, 'functions/_shared/vanessaPersona.js');
++export const TARGETS = ['send-message', 'vanessa-daily-post', 'vanessa-checkin', 'manage-campaigns', 'ads-reminders'];
++const HEADER = '// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.\n// Source : functions/_shared/vanessaPersona.js — puis `node scripts/syncPersona.mjs`.\n\n';
++
++export const expectedCopy = () => HEADER + fs.readFileSync(SOURCE, 'utf-8');
++export const targetPath = (fn) => path.join(root, 'functions', fn, 'src', 'persona.js');
++
++export function stale() {
++    const want = expectedCopy();
++    return TARGETS.filter((fn) => { try { return fs.readFileSync(targetPath(fn), 'utf-8') !== want; } catch { return true; } });
++}
++
++if (process.argv[1] === fileURLToPath(import.meta.url)) {
++    const check = process.argv.includes('--check');
++    const bad = stale();
++    if (check) {
++        if (bad.length) { console.error(`Persona périmée dans : ${bad.join(', ')} — lance « node scripts/syncPersona.mjs ».`); process.exit(1); }
++        console.log('Persona à jour partout.');
++    } else {
++        for (const fn of bad) { fs.writeFileSync(targetPath(fn), expectedCopy()); console.log(`＋ ${fn}/src/persona.js`); }
++        if (!bad.length) console.log('Rien à faire : toutes les copies sont à jour.');
++    }
++}
+diff --git a/scripts/test/importCli.test.mjs b/scripts/test/importCli.test.mjs
+new file mode 100644
+index 0000000..4681252
+--- /dev/null
++++ b/scripts/test/importCli.test.mjs
+@@ -0,0 +1,71 @@
++// node --test scripts/test/importCli.test.mjs
++// Teste le script d'import de bout en bout contre un FAUX serveur Appwrite local : ce qui part vers la base, sans toucher à la vraie.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import http from 'node:http';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { spawn } from 'node:child_process';
++
++function fakeAppwrite(existing = []) {
++    const writes = [];
++    const server = http.createServer((req, res) => {
++        let body = '';
++        req.on('data', (c) => (body += c));
++        req.on('end', () => {
++            res.setHeader('Content-Type', 'application/json');
++            if (req.method === 'GET' && /\/documents/.test(req.url)) return res.end(JSON.stringify({ total: existing.length, documents: existing }));
++            if (req.method === 'POST' && /\/documents/.test(req.url)) { const j = JSON.parse(body || '{}'); writes.push(j.data); return res.end(JSON.stringify({ $id: 'x' + writes.length, ...j.data })); }
++            res.statusCode = 404; res.end('{}');
++        });
++    });
++    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, writes, url: `http://127.0.0.1:${server.address().port}/v1` })));
++}
++const run = (args, env) => new Promise((resolve) => {
++    const p = spawn('node', ['scripts/importKnowledge.mjs', ...args], { env: { ...process.env, ...env }, cwd: path.resolve(import.meta.dirname, '../..') });
++    let out = ''; p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
++    p.on('close', (code) => resolve({ code, out }));
++});
++const tmpCsv = (txt) => { const f = path.join(os.tmpdir(), `k-${Math.random().toString(36).slice(2)}.csv`); fs.writeFileSync(f, txt); return f; };
++
++test('--apply écrit les notes DÉSACTIVÉES, sans doublon avec la base, au bon format', async () => {
++    const { server, writes, url } = await fakeAppwrite([{ $id: 'old', category: 'culture_benin', content: 'Déjà là' }]);
++    const env = { APPWRITE_ENDPOINT: url, APPWRITE_PROJECT_ID: 'p', APPWRITE_API_KEY: 'k', APPWRITE_DATABASE_ID: 'db', APPWRITE_COLLECTION_VANESSA_KNOWLEDGE: 'kn' };
++    const f = tmpCsv('categorie;contenu\nculture_benin;DEJA LA\nculture_benin;Nouvelle info\n');
++    const r = await run([f, '--apply'], env);
++    server.close();
++    assert.equal(r.code, 0, r.out);
++    assert.equal(writes.length, 1, 'le doublon avec la base n\'est pas recréé');
++    assert.equal(writes[0].content, 'Nouvelle info');
++    assert.equal(writes[0].category, 'culture_benin');
++    assert.equal(writes[0].active, false, 'désactivée par défaut');
++    assert.equal(writes[0].connectorId, '');
++    assert.match(r.out, /DÉSACTIVÉES/);
++});
++test('--apply --active : notes actives', async () => {
++    const { server, writes, url } = await fakeAppwrite([]);
++    const env = { APPWRITE_ENDPOINT: url, APPWRITE_PROJECT_ID: 'p', APPWRITE_API_KEY: 'k', APPWRITE_DATABASE_ID: 'db', APPWRITE_COLLECTION_VANESSA_KNOWLEDGE: 'kn' };
++    const r = await run([tmpCsv('categorie;contenu\nculture_benin;Info\n'), '--apply', '--active'], env);
++    server.close();
++    assert.equal(r.code, 0, r.out);
++    assert.equal(writes[0].active, true);
++});
++test('une erreur dans le fichier : RIEN n\'est écrit, code de sortie 1', async () => {
++    const { server, writes, url } = await fakeAppwrite([]);
++    const env = { APPWRITE_ENDPOINT: url, APPWRITE_PROJECT_ID: 'p', APPWRITE_API_KEY: 'k', APPWRITE_DATABASE_ID: 'db', APPWRITE_COLLECTION_VANESSA_KNOWLEDGE: 'kn' };
++    const r = await run([tmpCsv('categorie;contenu\nculture_benin;Bonne ligne\npublicite;Interdite\n'), '--apply'], env);
++    server.close();
++    assert.equal(r.code, 1);
++    assert.equal(writes.length, 0);
++    assert.match(r.out, /ligne 3/);
++});
++test('sans --apply : contrôle seulement, rien n\'est écrit', async () => {
++    const { server, writes, url } = await fakeAppwrite([]);
++    const env = { APPWRITE_ENDPOINT: url, APPWRITE_PROJECT_ID: 'p', APPWRITE_API_KEY: 'k', APPWRITE_DATABASE_ID: 'db', APPWRITE_COLLECTION_VANESSA_KNOWLEDGE: 'kn' };
++    const r = await run([tmpCsv('categorie;contenu\nculture_benin;Info\n')], env);
++    server.close();
++    assert.equal(r.code, 0, r.out);
++    assert.equal(writes.length, 0);
++    assert.match(r.out, /rien n'a été écrit/);
++});
+diff --git a/scripts/test/knowledgeCsv.test.mjs b/scripts/test/knowledgeCsv.test.mjs
+new file mode 100644
+index 0000000..871a25a
+--- /dev/null
++++ b/scripts/test/knowledgeCsv.test.mjs
+@@ -0,0 +1,58 @@
++// node --test scripts/test/knowledgeCsv.test.mjs
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { parseCsv, buildNotes, normalizeKey } from '../lib/knowledgeCsv.mjs';
++
++const build = (csv, opts) => buildNotes(parseCsv(csv), opts);
++
++test('lecture CSV : séparateur ; , ou tabulation détecté, BOM ignoré', () => {
++    assert.equal(parseCsv('\uFEFFa;b\n1;2').delimiter, ';');
++    assert.equal(parseCsv('a,b\n1,2').delimiter, ',');
++    assert.equal(parseCsv('a\tb\n1\t2').delimiter, '\t');
++    assert.deepEqual(parseCsv('\uFEFFa;b\n1;2').rows[0].cells, ['a', 'b']);
++});
++test('lecture CSV : guillemets, guillemets doublés, séparateur et retour à la ligne dans un champ', () => {
++    const p = parseCsv('categorie;contenu\nculture;"Le marché ; très grand\nsur deux lignes ""vraiment"""\n');
++    assert.equal(p.rows.length, 2);
++    assert.equal(p.rows[1].cells[1], 'Le marché ; très grand\nsur deux lignes "vraiment"');
++});
++test('numéros de ligne fidèles (pour retrouver l\'erreur dans le tableur)', () => {
++    const p = parseCsv('categorie;contenu\nculture;a\n\nculture;b\n');
++    assert.deepEqual(p.rows.map((r) => r.line), [1, 2, 4]);
++});
++test('lexique : contenu composé à partir de expression / sens / exemple', () => {
++    const r = build('categorie;expression;sens;exemple\nlexique;On dit koi;Salutation décontractée;On dit koi, ça va ?\n');
++    assert.equal(r.errors.length, 0);
++    assert.equal(r.notes[0].content, '"On dit koi" : Salutation décontractée — Exemple : "On dit koi, ça va ?"');
++    assert.equal(r.notes[0].category, 'lexique');
++});
++test('lexique sans sens : refusé (Vanessa ne doit pas deviner)', () => {
++    const r = build('categorie;expression;sens\nlexique;Truc;\n');
++    assert.match(r.errors[0].message, /sens/);
++    assert.equal(r.notes.length, 0);
++});
++test('autres catégories : contenu obligatoire, longueur bornée', () => {
++    const r = build(`categorie;contenu\nculture;\nculture;${'x'.repeat(1200)}\nculture;OK\n`);
++    assert.equal(r.notes.length, 1);
++    assert.equal(r.errors.length, 2);
++    assert.match(r.errors[1].message, /trop long/);
++});
++test('catégories protégées et invalides refusées', () => {
++    const r = build('categorie;contenu\npublicite;Achetez !\nressources_urgence;Appelez le 123\nMa Catégorie;x\n;y\n');
++    assert.equal(r.notes.length, 0);
++    assert.equal(r.errors.length, 4);
++    assert.match(r.errors[0].message, /Console/);
++});
++test('doublons : dans le fichier et avec la base (sans tenir compte des accents/majuscules)', () => {
++    const existing = { culture: [normalizeKey('Le marché Dantokpa')] };
++    const r = build('categorie;contenu\nculture;LE MARCHE DANTOKPA\nculture;Autre info\nculture;autre  info !\n', { existingByCategory: existing });
++    assert.deepEqual(r.notes.map((n) => n.content), ['Autre info']);
++    assert.equal(r.duplicates.length, 2);
++});
++test('en-têtes : accents, majuscules et ordre libres ; colonne obligatoire absente = erreur claire', () => {
++    const r = build('Contenu;Catégorie\nUne info;culture\n');
++    assert.equal(r.notes[0].content, 'Une info');
++    assert.match(build('contenu\nx\n').errors[0].message, /categorie/);
++    assert.match(build('categorie\nx\n').errors[0].message, /contenu/);
++    assert.match(build('').errors[0].message, /vide/);
++});

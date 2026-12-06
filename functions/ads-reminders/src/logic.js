@@ -1,6 +1,7 @@
 // functions/ads-reminders/src/logic.js — Vanessa
 // Logique PURE des rappels Premium (offre N) : quand envoyer, quoi écrire, quoi retirer. Testable seule.
 import crypto from 'node:crypto';
+import { PERSONA_COMPACT } from './persona.js';
 
 export const REMINDER_MAX = 2;
 export const SECOND_DELAY_MS = 4 * 24 * 3600 * 1000;      // 2e rappel : 4 jours après le 1er
@@ -61,7 +62,9 @@ export function planNext({ remindersSentAfter, now, campaignEndsAt }) {
 const oneLine = (v, max) => String(v ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 const stripPub = (t) => String(t ?? '').split('\n').filter((l) => !/^\s*PUB\s*:/i.test(l) && !l.includes('Réponds « oui » ou « non »') && !l.includes(STOP_HINT)).join('\n').trim();
 
-export const REMINDER_SYSTEM_PROMPT = `Tu es Vanessa, l'IA des Béninois (19 ans, triple nationalité béninoise, camerounaise, ivoirienne). Une personne t'a DEMANDÉ de lui rappeler l'offre d'un partenaire. Tu écris ce rappel : court (350 caractères maximum), chaleureux, en français familier d'Afrique de l'Ouest, avec très peu d'émojis, en la tutoyant.
+export const REMINDER_SYSTEM_PROMPT = `${PERSONA_COMPACT}
+
+Une personne t'a DEMANDÉ de lui rappeler l'offre d'un partenaire. Tu écris ce rappel : court (350 caractères maximum), chaleureux, en la tutoyant.
 
 RÈGLES STRICTES
 - Appuie-toi UNIQUEMENT sur la fiche du client. N'invente ni prix, ni promotion, ni horaire, ni urgence. Si une information manque, dis-le et renvoie vers le client.

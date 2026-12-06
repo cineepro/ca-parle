@@ -1,3 +1,5 @@
+> ⚠️ **Document historique.** La personnalité de Vanessa (version 2.0) vit maintenant dans `functions/_shared/vanessaPersona.js` : c'est la seule source de vérité. Pour la modifier : éditer ce fichier, puis `node scripts/syncPersona.mjs` et redéployer. Voir `docs/VANESSA-V2.md`.
+
 # Vanessa — Prompt système de référence
 
 ⚠️ Ce prompt est dupliqué (en JS) dans chaque Function qui fait parler

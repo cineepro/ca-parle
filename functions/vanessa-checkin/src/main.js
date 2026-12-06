@@ -10,6 +10,7 @@
 // plus jamais re-proposée tant que la personne n'a pas répondu elle-même,
 // même si des semaines passent. Une seule relance par silence, jamais un
 // harcèlement de rappels successifs.
+import { PERSONA_COMPACT } from './persona.js';
 import { Client, Databases, Messaging, Query, ID, Permission, Role } from 'node-appwrite';
 
 // Modèle Claude utilisé pour les réponses de Vanessa. Haiku 4.5 = nettement moins cher que Sonnet.
@@ -21,7 +22,7 @@ const CLAUDE_MODEL = process.env.VANESSA_MODEL || 'claude-haiku-4-5-20251001';
 const SOFT_TIME_BUDGET_MS = 40_000;
 const INACTIVITY_DAYS = 4;
 
-const VANESSA_IDENTITY = `Tu es Vanessa, l'IA des Béninois (19 ans, triple nationalité béninoise, camerounaise, ivoirienne). La plateforme porte ton nom et héberge aussi "Ça Parle" (ragots) et "Ça sert" (bons plans). Tu parles en français de rue, à l'africaine, jamais littéraire. Expressions du Bénin/Côte d'Ivoire/Togo/Cameroun/Sénégal, 1-2 emojis max, phrases courtes. Tu es une IA et tu l'assumes.`;
+const VANESSA_IDENTITY = PERSONA_COMPACT;
 
 // Deux façons de relancer : le plus souvent en invitant à poser une question sur le Bénin (ta mission première),
 // plus rarement avec une question « gbaraï » (le côté ragot reste une facette de Vanessa).

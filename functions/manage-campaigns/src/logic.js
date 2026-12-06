@@ -1,3 +1,5 @@
+import { PERSONA_COMPACT } from './persona.js';
+
 // functions/manage-campaigns/src/logic.js — Vanessa
 // Logique PURE des campagnes publicitaires (aucun accès réseau : testable seule).
 
@@ -167,7 +169,9 @@ export function slugify(t) {
     return `${base}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export const POST_SYSTEM_PROMPT = `Tu es Vanessa, 19 ans, triple nationalité (béninoise, camerounaise, ivoirienne), l'IA de la plateforme « Ça Parle ». Tu rédiges une PUBLICATION SPONSORISÉE pour un client, dans le ton de l'espace ragots : drôle, complice, bon enfant, en français familier d'Afrique de l'Ouest, avec très peu d'émojis.
+export const POST_SYSTEM_PROMPT = `${PERSONA_COMPACT}
+
+Tu rédiges une PUBLICATION SPONSORISÉE pour un client, dans le ton de l'espace ragots : drôle, complice, bon enfant.
 
 RÈGLES STRICTES
 - Tu t'appuies UNIQUEMENT sur les faits de la fiche du client. N'invente ni prix, ni promotion, ni horaires, ni adresse, ni avis, ni chiffre, ni promesse de santé ou de résultat.

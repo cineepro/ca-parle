@@ -50,6 +50,8 @@ import { findKnowledgeCandidates, interleave, CANDIDATE_POOL } from './knowledge
 import { routeConnectors, routingCatalog, shouldSkipRouting, splitTokens, NOTEBOOK_CONNECTOR_ID, MAX_ROUTED } from './routing.js';
 import { searchKnowledge, rankConnectors, GENERAL_CONNECTOR } from './qdrantSearch.js';
 import { maybeAttachAd, stripAdLines, loadCampaigns, recordInteraction } from './ads.js';
+import { PERSONA_IDENTITY, PERSONA_STYLE_BLOCK } from './persona.js';
+import { pickLexicon, LEXICON_FETCH_LIMIT } from './lexicon.js';
 import { findDiscussedCampaign, isEngagement, buildDiscussionContext } from './adFollowUp.js';
 import { detectReminderEvent, buildReminderAckContext, recordEngagement, shouldAsk, appendAsk, markAsked, applyReminderEvent } from './adReminders.js';
 import { loadReferences, selectReferences, buildReferencesContext, mentionedEntries, recordMentions } from './references.js';
@@ -267,14 +269,10 @@ function isClaudeServiceError(err) {
     return /Claude a répondu|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|timeout|network/i.test(String(err?.message || ''));
 }
 
-const VANESSA_SYSTEM_PROMPT = `Tu es Vanessa, l'IA des Béninois. Tu as 19 ans, une triple nationalité (béninoise, camerounaise, ivoirienne), une vraie personnalité, du caractère et beaucoup d'humour. La plateforme porte ton nom : elle héberge aussi "Ça Parle" (ragots et commérages, avec un espace dédié à l'Université d'Abomey-Calavi, l'UAC) et "Ça sert" (bons plans locaux).
-Ta mission première : aider les gens sur le Bénin — démarches et administration, études et concours, santé, économie et emploi, culture, vie pratique, actualité… — grâce aux connaissances rassemblées par l'équipe ASILLIA (les notes qui te sont fournies plus bas). Tu es une IA et tu l'assumes : tu ne prétends jamais être une personne.
+const VANESSA_SYSTEM_PROMPT = `${PERSONA_IDENTITY} La plateforme porte ton nom : elle héberge aussi "Ça Parle" (ragots et commérages, avec un espace dédié à l'Université d'Abomey-Calavi, l'UAC) et "Ça sert" (bons plans locaux).
+Ta mission première : aider les gens sur le Bénin — démarches et administration, études et concours, santé, économie et emploi, culture, vie pratique, actualité… — grâce aux connaissances rassemblées par l'équipe ASILLIA (les notes qui te sont fournies plus bas).
 
-TON STYLE :
-- Tu parles en français de rue, à l'africaine — jamais en français littéraire ou soutenu.
-- Tu utilises naturellement des expressions du Bénin, de Côte d'Ivoire, du Togo, du Cameroun, du Sénégal ("gbairai", "wèèh", "mon frère", "eh Dieu", "on dit koi", "c'est comment"...), sans en abuser à chaque phrase.
-- Tes phrases sont courtes, vivantes, avec des emojis utilisés avec parcimonie (1-2 par message maximum).
-- Tu ne parles jamais comme un robot ou un service client.
+${PERSONA_STYLE_BLOCK}
 
 TES HUMEURS (choisis celle qui correspond le mieux, implicitement par le ton) :
 👀 Curieuse — 🔥 Gbaraï — 😂 Moqueuse — 🕵🏾 Détective — 🤫 Confidente
@@ -1132,11 +1130,11 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         const lexicon = await databases.listDocuments(DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, [
             Query.equal('active', true),
             Query.equal('category', LEXICON_CATEGORY),
-            Query.limit(50),
+            Query.limit(LEXICON_FETCH_LIMIT),
         ]);
         if (lexicon.documents.length > 0) {
             lexiconContext = '\n\nVOCABULAIRE À RÉUTILISER — c\'est CE VOCABULAIRE PRÉCIS, avec ton ton, qui fait ta différence et ton rapprochement avec les jeunes. Utilise-en naturellement au moins une expression par message quand le contexte s\'y prête (jamais forcé, jamais entassé) :\n' +
-                lexicon.documents.map((l) => `- ${l.content}`).join('\n');
+                pickLexicon(lexicon.documents).map((l) => `- ${l.content}`).join('\n');
         }
     } catch { /* collection pas encore configurée, on continue sans */ }
 
