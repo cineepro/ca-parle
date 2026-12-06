@@ -35,3 +35,6 @@ scripts/qdrant/.env
 *.njsproj
 *.sln
 *.sw?
+
+# Rapports du jeu de tests de style (scripts/evalVanessa.mjs)
+eval-reports/
