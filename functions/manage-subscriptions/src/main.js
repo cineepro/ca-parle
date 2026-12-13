@@ -27,6 +27,7 @@ import {
     generateCode, cleanCode, generateToken, safeEqual, mapFedapayStatus, verifyFedapaySignature,
     sumApproved, escapeHtml, splitName, minFirstPayment,
 } from './logic.js';
+import { resolveStartDate, validateDesiredStart } from './campaignDates.js';
 
 class UserError extends Error {}
 const action_for_log = (req) => { try { return (req.bodyJson ?? JSON.parse(req.body || '{}')).action || 'action ?'; } catch { return 'action ?'; } };
@@ -152,6 +153,9 @@ export default async ({ req, res, log, error }) => {
         return sub;
     };
 
+    // Date de démarrage effective (les anciennes souscriptions, sans le champ, sont calculées avec la même règle).
+    const effectiveStart = (sub) => sub.startDate || resolveStartDate({ createdAt: sub.createdAt }).startDate;
+
     const view = async (sub) => {
         const payments = await listPayments(sub.$id);
         const paid = sumApproved(payments);
@@ -171,6 +175,7 @@ export default async ({ req, res, log, error }) => {
             charterStatus: sub.charterStatus || 'a_signer',
             createdAt: sub.createdAt,
             completedAt: sub.completedAt || '',
+            startDate: effectiveStart(sub),
             representative: rep,
             client: {
                 businessName: sub.businessName, contactName: sub.contactName, email: sub.email, phone: sub.phone,
@@ -263,7 +268,7 @@ export default async ({ req, res, log, error }) => {
                 city: s.city, affiliateId: s.affiliateId || '', affiliateName: s.affiliateName || '', affiliateEmail: s.affiliateEmail || '',
                 isRenewal: s.isRenewal === true, commissionAmount: s.commissionAmount || 0, commissionRate: s.commissionRate || 0,
                 commissionStatus: s.commissionStatus || 'aucune', charterStatus: s.charterStatus || 'a_signer',
-                adminNote: s.adminNote || '', createdAt: s.createdAt, completedAt: s.completedAt || '',
+                adminNote: s.adminNote || '', createdAt: s.createdAt, completedAt: s.completedAt || '', startDate: effectiveStart(s),
             });
             const listAll = async (queries) => {
                 const out = [];
@@ -412,6 +417,11 @@ export default async ({ req, res, log, error }) => {
             const v = validateClient(body.client);
             if (v.error) throw new UserError(v.error);
             const c = v.client;
+            // Date de démarrage : fixée au 28/12 pour la campagne de lancement, choisie par le client ensuite (règle : campaignDates.js).
+            const desiredStart = String(body.startDate ?? body.client?.startDate ?? '').trim();
+            const startErr = validateDesiredStart(desiredStart, { createdAt: nowIso() });
+            if (startErr) throw new UserError(startErr);
+            const start = resolveStartDate({ desired: desiredStart, createdAt: nowIso() });
             const price = OFFERS[offer].price;
             const amount = Number(body.amount);
             const chk = checkAmount({ price, paid: 0, amount });
@@ -442,7 +452,7 @@ export default async ({ req, res, log, error }) => {
             if (aff && (aff.isBanned || String(aff.email || '').toLowerCase() === c.email)) aff = null;
 
             const commission = aff ? commissionFor(offer, isRenewal) : { amount: 0, rate: 0 };
-            const sub = await databases.createDocument(DB, SUBS, ID.unique(), {
+            const newSub = {
                 ...c,
                 offer,
                 price,
@@ -463,7 +473,17 @@ export default async ({ req, res, log, error }) => {
                 createdAt: nowIso(),
                 updatedAt: nowIso(),
                 completedAt: '',
-            });
+            };
+            // Sécurité : si le champ « startDate » n'existe pas encore dans la base (script setupSubscriptionStart.mjs pas encore lancé),
+            // on enregistre quand même la souscription SANS ce champ plutôt que de bloquer un client qui veut payer.
+            let sub;
+            try {
+                sub = await databases.createDocument(DB, SUBS, ID.unique(), { ...newSub, startDate: start.startDate });
+            } catch (createErr) {
+                if (!/startDate|unknown attribute|invalid document structure/i.test(String(createErr.message))) throw createErr;
+                sub = await databases.createDocument(DB, SUBS, ID.unique(), newSub);
+                error('startDate absent de la collection : souscription créée sans date de démarrage — lancer scripts/setupSubscriptionStart.mjs');
+            }
             try {
                 const { paymentUrl } = await openPayment(sub, amount);
                 return res.json({ success: true, subscriptionId: sub.$id, accessToken: sub.accessToken, paymentUrl });

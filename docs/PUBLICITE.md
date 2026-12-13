@@ -109,3 +109,16 @@ Console → fiche d'une campagne approuvée → **« Rapport pour le client »**
 - Mise en service : redéployer `manage-campaigns` (variables `COLLECTION_STORIES` et `COLLECTION_AD_INTERACTIONS` déjà décrites plus haut) et le site. Aucun nouveau champ en base.
 - Limite : les compteurs sont cumulés sur la campagne ; il n'y a pas encore de courbe jour par jour.
 - ⚠️ L'adresse de contact imprimée en pied de rapport (et dans la charte) vient de `ASILLIA.contactEmail` dans `src/features/subscriptions/config.ts` : remplace-la par l'adresse officielle d'ASILLIA.
+
+## Dates de démarrage (automatiques)
+- **Campagne de lancement** : toute souscription créée jusqu'au **20/12/2026 à 23h59** (heure du Bénin) démarre le **28/12/2026**, quelle que soit la date de souscription ou de paiement. La date saisie par le client est ignorée pendant cette période (le formulaire l'annonce au lieu de la demander).
+- **Ensuite (fonctionnement normal)** : le client choisit sa date de démarrage dans le formulaire ; elle doit être au plus tôt **3 jours** après la souscription (le temps de régler, valider, préparer) et au plus tard dans 120 jours ; sans choix, le premier jour possible est pris. Aucune campagne ne démarre avant le 28/12/2026.
+- La date est **enregistrée sur la souscription** (champ `startDate`) et **reprise automatiquement** à la création de la campagne ; la fin est calculée selon l'offre (30 jours M/N/R, 7 jours M'). Le modérateur peut toujours l'ajuster sur la fiche de la campagne.
+- La règle est dans `functions/_shared/campaignDates.js` (constantes `LAUNCH`) : pour une autre campagne de lancement, modifier ce fichier puis `node scripts/syncPersona.mjs`.
+- Mise en service : **d'abord** `node scripts/setupSubscriptionStart.mjs` (ajoute le champ), **puis** redéployer `manage-subscriptions`, `manage-campaigns` et le site. (Si l'ordre est inversé, les souscriptions restent possibles : elles sont créées sans le champ et la date est recalculée.)
+
+## Offre R : ajouter les lieux et descriptions des clients
+1. Le client souscrit à l'offre R : le formulaire récupère nom, activité, ville, adresse, téléphone, produits/services (sa description), site, réseaux.
+2. Console → Campagnes → « Souscriptions à transformer » → « Créer la campagne » (ou « Créer les N campagnes ») : la fiche d'annuaire est préremplie (catégorie devinée d'après l'activité, ville, adresse, téléphone, présentation = produits).
+3. Ouvre la fiche et **complète** : catégorie (manger / services / shopping / santé / autre), **ville** (obligatoire), **quartier**, adresse/repère, téléphone, **horaires**, une présentation courte et vraie, des **mots-clés** (ce que les gens tapent pour chercher : poulet, coiffure, pharmacie…) et, si utile, la « Fiche du client » (menu, prix).
+4. **Approuver la fiche** (exige : souscription soldée, catégorie, ville, présentation, date de début). Elle est proposée par Vanessa à partir de sa date de début, et retirée toute seule à la fin.

@@ -2,13 +2,11 @@
 // Console : campagnes publicitaires (une souscription payée devient une campagne qui s'allume et s'éteint toute seule).
 // Réservé aux modérateurs (la Function manage-campaigns refuse tout autre compte, même si l'écran était contourné).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { formatDate } from '@/features/subscriptions/config';
+import { formatDate, formatDay } from '@/features/subscriptions/config';
 import { subscriptionService, type AdminRow } from '@/features/subscriptions/subscriptionService';
 import { campaignService, type Campaign, type CampaignStatus, type CampaignTotals, type ReminderStats, type ClientReport } from '@/features/campaigns/campaignService';
 import { buildReportPdf } from '@/features/campaigns/campaignReportPdf';
 
-// Début de la campagne de lancement de Vanessa 2 (modifiable à chaque création).
-const DEFAULT_START = '2026-12-28';
 const AD_OFFERS = ['M', 'MH', 'N'];          // offres qui affichent « PUB : » dans le chat
 const CAMPAIGN_OFFERS = [...AD_OFFERS, 'R'];   // R = annuaire local : même cycle de vie, autre usage
 const REF_CATEGORIES: Record<string, string> = { manger: 'Manger', services: 'Services', shopping: 'Shopping', sante: 'Santé', autre: 'Autre' };
@@ -329,11 +327,12 @@ function Detail({ campaign, onBack, onChanged }: { campaign: Campaign; onBack: (
 }
 
 // ───────── Souscriptions sans campagne ─────────
-function Pending({ campaigns, onCreated }: { campaigns: Campaign[]; onCreated: (c: Campaign) => void }) {
+// La date de démarrage est AUTOMATIQUE : le 28/12 pour toutes les souscriptions de la campagne de lancement, sinon la date choisie
+// par le client (règle appliquée par le serveur). On peut toujours l'ajuster ensuite sur la fiche de la campagne.
+function Pending({ campaigns, onCreated }: { campaigns: Campaign[]; onCreated: (c: Campaign[]) => void }) {
     const [subs, setSubs] = useState<AdminRow[] | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
-    const [start, setStart] = useState(DEFAULT_START);
 
     useEffect(() => {
         subscriptionService.adminList().then((r) => setSubs(r.subscriptions)).catch((e) => setError(e.message || 'Chargement impossible.'));
@@ -344,10 +343,13 @@ function Pending({ campaigns, onCreated }: { campaigns: Campaign[]; onCreated: (
         return (subs || []).filter((s) => CAMPAIGN_OFFERS.includes(s.offer) && (s.status === 'complete' || s.status === 'en_attente') && !used.has(s.id));
     }, [subs, campaigns]);
 
-    const create = async (s: AdminRow) => {
-        setBusy(s.id); setError(null);
-        try { onCreated((await campaignService.createFromSubscription(s.id, start)).campaign); }
-        catch (e: any) { setError(e.message || 'Création impossible.'); }
+    const createMany = async (list: AdminRow[]) => {
+        setBusy(list.length === 1 ? list[0].id : 'all'); setError(null);
+        const made: Campaign[] = [];
+        try {
+            for (const s of list) made.push((await campaignService.createFromSubscription(s.id)).campaign);
+        } catch (e: any) { setError(e.message || 'Création impossible.'); }
+        if (made.length) onCreated(made);
         setBusy(null);
     };
 
@@ -355,9 +357,9 @@ function Pending({ campaigns, onCreated }: { campaigns: Campaign[]; onCreated: (
     if (!subs) return <p className="text-sm text-gray-400">Chargement…</p>;
     return (
         <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gray-100 bg-white p-3.5">
-                <label htmlFor="newstart" className="text-sm text-gray-700">Début de la campagne :</label>
-                <input id="newstart" type="date" value={start} onChange={(e) => setStart(e.target.value)} className="rounded-xl border border-gray-200 px-3 py-1.5 text-sm" />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gray-100 bg-white p-3.5">
+                <p className="text-xs text-gray-500">Les dates se calculent seules : <strong>28/12/2026</strong> pour la campagne de lancement, ensuite la date choisie par le client.</p>
+                {todo.length > 1 && <button disabled={busy !== null} onClick={() => createMany(todo)} className={btnPrimary}>{busy === 'all' ? 'Création…' : `Créer les ${todo.length} campagnes`}</button>}
             </div>
             {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
             {todo.length === 0 ? (
@@ -366,9 +368,9 @@ function Pending({ campaigns, onCreated }: { campaigns: Campaign[]; onCreated: (
                 <div key={s.id} className="flex items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-white p-3.5">
                     <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-gray-800">{s.businessName}</p>
-                        <p className="text-xs text-gray-500">{s.offerLabel} · {s.status === 'complete' ? 'soldée' : 'paiement en cours'} · {formatDate(s.createdAt)}</p>
+                        <p className="text-xs text-gray-500">{s.offerLabel} · {s.status === 'complete' ? 'soldée' : 'paiement en cours'} · début le {formatDay(s.startDate)}</p>
                     </div>
-                    <button disabled={busy === s.id || !start} onClick={() => create(s)} className={btnPrimary}>{busy === s.id ? '…' : 'Créer la campagne'}</button>
+                    <button disabled={busy !== null} onClick={() => createMany([s])} className={btnPrimary}>{busy === s.id ? '…' : 'Créer la campagne'}</button>
                 </div>
             ))}
         </div>
@@ -419,7 +421,7 @@ export const ConsoleCampaigns = () => {
             </div>
 
             {tab === 'todo' ? (
-                <Pending campaigns={campaigns} onCreated={(c) => { setCampaigns((l) => [c, ...(l || [])]); setOpenId(c.id); setTab('list'); load(); }} />
+                <Pending campaigns={campaigns} onCreated={(made) => { setCampaigns((l) => [...made, ...(l || [])]); if (made.length === 1) setOpenId(made[0].id); setTab('list'); load(); }} />
             ) : (
                 <>
                     <div className="flex flex-wrap gap-2">

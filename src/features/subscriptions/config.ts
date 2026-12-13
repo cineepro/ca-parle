@@ -93,6 +93,9 @@ export const CAMPAIGN = {
     deadline: new Date('2026-12-20T23:59:00+01:00'),
     deadlineLabel: 'dimanche 20 décembre 2026',
     startLabel: 'semaine du 28 décembre 2026',
+    /** Jour de démarrage de TOUTES les souscriptions de la campagne de lancement (règle appliquée par le serveur : functions/_shared/campaignDates.js). */
+    startDate: '2026-12-28',
+    startDateLabel: 'lundi 28 décembre 2026',
     minDuration: 'au moins un mois',
     posters: 100,
     channels: [
@@ -103,6 +106,16 @@ export const CAMPAIGN = {
         'Des groupes WhatsApp partenaires',
     ],
 };
+
+/** Sommes-nous encore dans la campagne de lancement ? (alors le démarrage est fixé au 28/12 et non choisi) */
+export const isLaunchPeriod = (now = new Date()) => now.getTime() <= CAMPAIGN.deadline.getTime();
+
+/** Délai minimal entre la souscription et le démarrage hors campagne de lancement (même valeur que le serveur). */
+export const MIN_START_LEAD_DAYS = 3;
+export const minStartDay = (now = new Date()) => new Date(now.getTime() + MIN_START_LEAD_DAYS * 86400000).toISOString().slice(0, 10);
+
+/** « AAAA-MM-JJ » → « JJ/MM/AAAA » (sans passer par le fuseau de l'appareil). */
+export const formatDay = (day: string) => (/^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` : '');
 
 export const daysUntilDeadline = (now = new Date()) =>
     Math.ceil((CAMPAIGN.deadline.getTime() - now.getTime()) / 86400000);

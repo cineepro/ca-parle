@@ -4,7 +4,7 @@
 //
 //   { action: 'list' }                                        → toutes les campagnes (statut calculé par les dates)
 //   { action: 'get', id }
-//   { action: 'create_from_subscription', subscriptionId, startDate? }   → brouillon pré-rempli (startDate : AAAA-MM-JJ, heure du Bénin)
+//   { action: 'create_from_subscription', subscriptionId, startDate? }   → brouillon pré-rempli ; dates automatiques d'après la souscription (startDate : AAAA-MM-JJ, heure du Bénin, pour forcer)
 //   { action: 'update', id, adLine?, factSheet?, keywords?, tone?, adminNote?, clientName?, startDate? }
 //   { action: 'approve', id }       → exige : souscription soldée, ligne de pub écrite, dates posées
 //   { action: 'unapprove', id }     → retire la campagne de la diffusion (retour brouillon)
@@ -16,6 +16,7 @@
 //   { action: 'reminder_stats', id }  → offre N : personnes ayant réagi / accepté d'être rappelées / rappels envoyés / réponses (chiffres globaux)
 //   { action: 'preview', id }       → la ligne exacte qui s'affichera, et si elle est diffusée maintenant
 import { Client, Databases, Query, ID } from 'node-appwrite';
+import { resolveStartDate } from './campaignDates.js';
 import {
     computeWindow, extendEnd, displayStatus, daysLeft, draftFromSubscription, cleanEdits, approvalProblem, cleanAdLine, AD_OFFERS,
     publishProblem, finalPostContent, slugify, parsePostJson, buildPostUserMessage, postsAllowedOf, POST_SYSTEM_PROMPT, text, buildReport, reportText,
@@ -141,11 +142,12 @@ export default async ({ req, res, log, error }) => {
             const existing = await databases.listDocuments(DB, CAMPAIGNS, [Query.equal('subscriptionId', sub.$id), Query.limit(1)]);
             if (existing.documents.length > 0) throw new UserError('Une campagne existe déjà pour cette souscription.');
             const data = { ...draftFromSubscription(sub), status: 'brouillon', approved: false, impressions: 0, createdAt: nowIso(), updatedAt: nowIso() };
-            if (body.startDate) {
-                const w = computeWindow(sub.offer, body.startDate);
-                if (w.error) throw new UserError(w.error);
-                Object.assign(data, w);
-            }
+            // Date de démarrage AUTOMATIQUE : celle de la souscription (28/12 pour la campagne de lancement, sinon la date choisie par le client).
+            // Une date passée explicitement (modérateur) l'emporte. Les anciennes souscriptions sans date sont calculées avec la même règle.
+            const startDate = body.startDate || sub.startDate || resolveStartDate({ createdAt: sub.createdAt }).startDate;
+            const w = computeWindow(sub.offer, startDate);
+            if (w.error) throw new UserError(w.error);
+            Object.assign(data, w);
             const created = await databases.createDocument(DB, CAMPAIGNS, ID.unique(), data);
             log(`📣 Campagne ${created.$id} créée (brouillon) pour la souscription ${sub.$id}`);
             return res.json({ success: true, campaign: row(created) });

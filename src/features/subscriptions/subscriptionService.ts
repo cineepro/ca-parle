@@ -27,6 +27,7 @@ export interface Representative { name: string; email: string; }
 
 export interface SubscriptionView {
     id: string;
+    startDate?: string;
     offer: OfferKey;
     offerLabel: string;
     price: number;
@@ -81,6 +82,8 @@ export interface AdminRow {
     affiliateId: string; affiliateName: string; affiliateEmail: string; isRenewal: boolean;
     commissionAmount: number; commissionRate: number; commissionStatus: CommissionStatus;
     charterStatus: string; adminNote: string; createdAt: string; completedAt: string;
+    /** Jour de démarrage de la campagne (AAAA-MM-JJ, heure du Bénin) : 28/12/2026 pour la campagne de lancement, sinon la date choisie par le client. */
+    startDate: string;
 }
 export interface AdminTotals {
     count: number; complete: number; pending: number; collected: number; outstanding: number;
@@ -101,7 +104,7 @@ export const subscriptionService = {
     representative: (code: string) =>
         call<{ representative: { name: string; email: string; code: string } }>({ action: 'affiliate_public', code }),
 
-    startPayment: (p: { offer: OfferKey; amount: number; affiliateCode?: string; acceptCharter: boolean; client: ClientForm }) =>
+    startPayment: (p: { offer: OfferKey; amount: number; affiliateCode?: string; acceptCharter: boolean; client: ClientForm; startDate?: string }) =>
         call<{ subscriptionId: string; accessToken: string; paymentUrl: string }>({ action: 'start_payment', ...p }),
 
     get: (id: string, token: string) =>

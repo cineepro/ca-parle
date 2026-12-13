@@ -3,7 +3,7 @@
 // Elle est protégée par le jeton secret du lien, pas par un compte.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ASILLIA, MIN_INSTALLMENT, formatDate, formatFcfa, savedSubscriptions, saveSubscription } from '@/features/subscriptions/config';
+import { ASILLIA, MIN_INSTALLMENT, formatDate, formatDay, formatFcfa, savedSubscriptions, saveSubscription } from '@/features/subscriptions/config';
 import { subscriptionService, type SubscriptionView } from '@/features/subscriptions/subscriptionService';
 import { downloadCharter } from '@/features/subscriptions/charterPdf';
 
@@ -97,6 +97,7 @@ export default function SubscriptionStatusPage() {
                     <p className="text-xs font-bold uppercase tracking-wide text-ochre">ASILLIA · Ma souscription</p>
                     <h1 className="text-xl font-bold text-gray-800">{sub.client.businessName}</h1>
                     <p className="text-sm text-gray-500">{sub.offerLabel}</p>
+                    {sub.startDate && <p className="text-sm text-gray-700">Début de la campagne : <strong>{formatDay(sub.startDate)}</strong></p>}
                 </header>
 
                 {justBack && hasPending && (

@@ -1,7 +1,7 @@
 // src/features/subscriptions/components/SubscribeForm.tsx — Vanessa
 // Formulaire de souscription : informations du client → montant du 1er versement → paiement FedaPay.
 import { useState } from 'react';
-import { formatFcfa, getOffer, saveSubscription, type OfferKey, OFFERS } from '../config';
+import { formatFcfa, getOffer, saveSubscription, type OfferKey, OFFERS, CAMPAIGN, isLaunchPeriod, minStartDay, formatDay } from '../config';
 import { subscriptionService, type ClientForm } from '../subscriptionService';
 
 const EMPTY: ClientForm = {
@@ -25,6 +25,8 @@ export function SubscribeForm({ offer, onOfferChange, affiliateCode }: Props) {
     const [mode, setMode] = useState<PayMode>('half');
     const [custom, setCustom] = useState('');
     const [accept, setAccept] = useState(false);
+    const [startDate, setStartDate] = useState('');
+    const launch = isLaunchPeriod();
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +48,7 @@ export function SubscribeForm({ offer, onOfferChange, affiliateCode }: Props) {
         try {
             const r = await subscriptionService.startPayment({
                 offer: selected.key, amount, affiliateCode, acceptCharter: true, client: form,
+                ...(!launch && startDate ? { startDate } : {}),
             });
             saveSubscription({ id: r.subscriptionId, token: r.accessToken, businessName: form.businessName });
             window.location.href = r.paymentUrl; // page de paiement FedaPay
@@ -126,6 +129,20 @@ export function SubscribeForm({ offer, onOfferChange, affiliateCode }: Props) {
                         placeholder="Que vendez-vous ? Prix, avantages, ce qui vous distingue, horaires, où vous trouver…"
                     />
                     <p className="mt-1 text-xs text-gray-400">Plus Vanessa en sait, mieux elle parle de vous.</p>
+                </div>
+                <div className="rounded-xl bg-gray-50 p-3">
+                    <p className="text-sm font-semibold text-gray-800">Début de votre campagne</p>
+                    {launch ? (
+                        <p className="mt-1 text-xs text-gray-600">
+                            Toutes les campagnes de lancement de Vanessa 2 démarrent <strong>le {CAMPAIGN.startDateLabel}</strong>, quelle que soit votre date de souscription.
+                        </p>
+                    ) : (
+                        <>
+                            <label className="mt-1 block text-xs text-gray-600" htmlFor="f-start">Date de début souhaitée (facultatif)</label>
+                            <input id="f-start" type="date" className={input} value={startDate} min={minStartDay()} onChange={(e) => setStartDate(e.target.value)} />
+                            <p className="mt-1 text-xs text-gray-400">Au plus tôt le {formatDay(minStartDay())}. Sans choix, votre campagne démarre dès que possible.</p>
+                        </>
+                    )}
                 </div>
                 <div>
                     <label className={label} htmlFor="f-message">Message ou promotion à mettre en avant</label>
