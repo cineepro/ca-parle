@@ -27,6 +27,7 @@ import { createHash } from 'crypto';
 import Parser from 'rss-parser';
 import { convert as htmlToText } from 'html-to-text';
 import { tokensOf, similarity, looksLikeFailedSummary, cleanSummary, NEAR_DUPLICATE_THRESHOLD } from './dedupe.js';
+import { assertPublicHttpUrl, assertSafeDiscoveredLink } from './ssrfGuard.js';
 
 const FETCH_USER_AGENT = 'VanessaConnecteurs/1.0 (kinemaplus.com)';
 
@@ -238,15 +239,20 @@ async function syncRss(databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, COL
                 // Timeout court dédié à cette seule requête, pour qu'une
                 // page lente ne consomme pas à elle seule tout le budget
                 // de temps restant de la fonction.
-                const controller = new AbortController();
-                const abortTimer = setTimeout(() => controller.abort(), 8_000);
-                try {
-                    const pageResponse = await fetch(item.link, { signal: controller.signal, headers: { 'User-Agent': FETCH_USER_AGENT } });
-                    if (pageResponse.ok) {
-                        text = await extractText(await pageResponse.arrayBuffer(), pageResponse.headers.get('content-type'), item.link);
+                const guard = await assertPublicHttpUrl(item.link);
+                if (!guard.ok) {
+                    log(`    ⛔ Lien ignoré par sécurité (${guard.reason}) : ${item.link}`);
+                } else {
+                    const controller = new AbortController();
+                    const abortTimer = setTimeout(() => controller.abort(), 8_000);
+                    try {
+                        const pageResponse = await fetch(item.link, { signal: controller.signal, headers: { 'User-Agent': FETCH_USER_AGENT } });
+                        if (pageResponse.ok) {
+                            text = await extractText(await pageResponse.arrayBuffer(), pageResponse.headers.get('content-type'), item.link);
+                        }
+                    } finally {
+                        clearTimeout(abortTimer);
                     }
-                } finally {
-                    clearTimeout(abortTimer);
                 }
             }
             if (text.trim().length < 100) {
@@ -279,6 +285,9 @@ async function syncRss(databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, COL
 // retraitée seulement si son contenu a changé depuis la dernière
 // vérification) ---
 async function syncSinglePage(databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, COLLECTION_CONNECTOR_SOURCES, source, sourceName, ANTHROPIC_API_KEY, log) {
+    const guard = await assertPublicHttpUrl(source.url);
+    if (!guard.ok) throw new Error(`Adresse de la source refusée par sécurité (${guard.reason})`);
+
     const controller = new AbortController();
     const abortTimer = setTimeout(() => controller.abort(), 8_000);
     let response;
@@ -331,6 +340,9 @@ async function syncSinglePage(databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLED
 async function syncListingPage(databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLEDGE, COLLECTION_CONNECTOR_SOURCES, source, sourceName, ANTHROPIC_API_KEY, log, timeIsUp) {
     const cheerio = await loadOptionalModule('cheerio');
 
+    const sourceGuard = await assertPublicHttpUrl(source.url);
+    if (!sourceGuard.ok) throw new Error(`Adresse de la source refusée par sécurité (${sourceGuard.reason})`);
+
     const listResponse = await fetch(source.url, { headers: { 'User-Agent': FETCH_USER_AGENT } });
     if (!listResponse.ok) throw new Error(`Échec du téléchargement de la page de liste (${listResponse.status})`);
 
@@ -365,6 +377,16 @@ async function syncListingPage(databases, DATABASE_ID, COLLECTION_VANESSA_KNOWLE
         }
         try {
             log(`    Document : ${link}`);
+            // Ce lien vient de la page elle-même (trouvé via le sélecteur du
+            // modérateur), pas directement de sa configuration : on vérifie
+            // qu'il reste sur le même site ET qu'il ne pointe pas vers une
+            // adresse interne, avant de laisser le serveur aller le chercher.
+            const linkGuard = await assertSafeDiscoveredLink(link, source.url);
+            if (!linkGuard.ok) {
+                log(`    ⛔ Lien ignoré par sécurité (${linkGuard.reason})`);
+                await persistHashIncrementally(databases, DATABASE_ID, COLLECTION_CONNECTOR_SOURCES, source, hashOf(link));
+                continue;
+            }
             const controller = new AbortController();
             const abortTimer = setTimeout(() => controller.abort(), 12_000); // un peu plus large : un PDF peut être lourd
             let pageResponse;
