@@ -1,5 +1,5 @@
 // src/features/messaging/components/MessageComposer.tsx — Vanessa
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { ALLOWED_DOC_EXTENSIONS, MAX_DOC_BYTES } from '../services/messageService';
 import { formatFileSize } from '../utils/messagePreview';
 import { Camera, FileText, Mic, Paperclip, Send, X } from 'lucide-react';
@@ -45,6 +45,15 @@ export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDo
     const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+    // Auto-agrandissement : la case suit le texte (jusqu'à ~8 lignes, puis défile).
+    // Se rejoue à chaque changement du contenu, y compris après envoi (vidé -> 1 ligne).
+    useLayoutEffect(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    }, [content]);
 
     useEffect(() => {
         if (prefill) {
@@ -297,7 +306,7 @@ export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDo
                     placeholder={attachment ? 'Ajouter une légende...' : replyingTo ? 'Écris ta réponse...' : 'Écris un message...'}
                     rows={1}
                     maxLength={2000}
-                    className="flex-1 resize-none rounded-2xl border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand max-h-32"
+                    className="flex-1 resize-none rounded-2xl border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand max-h-40 overflow-y-auto"
                 />
 
                 {onStartCall && !canSend && (
