@@ -1,6 +1,7 @@
 // src/api/database.ts — Ça Parle (vraie)
 import { databases } from './appwrite';
-import { DATABASE_ID, COLLECTIONS } from './constants';
+import { DATABASE_ID, COLLECTIONS, FUNCTIONS } from './constants';
+import { callFunction } from './functionsClient';
 import { Query } from 'appwrite';
 import type { Models } from 'appwrite';
 
@@ -46,6 +47,11 @@ export const dbService = {
         createdAt: string;
         phone?: string;
     }) {
+        // Création par le serveur : les valeurs sensibles (modérateur, solde…) ne viennent jamais de l'appareil.
+        if (FUNCTIONS.MANAGE_PROFILE) {
+            await callFunction(FUNCTIONS.MANAGE_PROFILE, { action: 'create_profile', name: data.name, email: data.email, phone: data.phone || '' });
+            return;
+        }
         return await databases.createDocument(
             DATABASE_ID,
             COLLECTIONS.USERS,
@@ -85,6 +91,10 @@ export const dbService = {
     },
 
     async updateUserPhone(userId: string, phone: string): Promise<void> {
+        if (FUNCTIONS.MANAGE_PROFILE) {
+            await callFunction(FUNCTIONS.MANAGE_PROFILE, { action: 'set_phone', phone });
+            return;
+        }
         await databases.updateDocument(DATABASE_ID, COLLECTIONS.USERS, userId, { phone });
     },
 

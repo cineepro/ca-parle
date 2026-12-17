@@ -38,3 +38,4 @@ scripts/qdrant/.env
 
 # Rapports du jeu de tests de style (scripts/evalVanessa.mjs)
 eval-reports/
+permissions-users-avant.json

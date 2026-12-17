@@ -2,12 +2,14 @@
 // Photo de profil et compte certifié. Appel depuis l'application :
 //   { action: 'set_avatar', fileId }        — l'utilisateur vient d'envoyer sa photo dans le bucket des avatars
 //   { action: 'remove_avatar' }
+//   { action: 'create_profile', name, phone? }  — crée la ligne « users » du compte connecté (valeurs sensibles fixées ici)
+//   { action: 'set_phone', phone }              — change le téléphone du compte connecté
 //   Modérateurs uniquement :
 //   { action: 'set_certified', userId, certified: true|false }
 //   { action: 'list_certified' }
 // Le nom et l'e-mail ne sont volontairement modifiables ici par personne.
-import { Client, Databases, Storage, Query } from 'node-appwrite';
-import { checkAvatarFile, avatarViewUrl, fileIdFromUrl } from './logic.js';
+import { Client, Databases, Storage, Users, Query } from 'node-appwrite';
+import { checkAvatarFile, avatarViewUrl, fileIdFromUrl, buildNewProfile, cleanPhone } from './logic.js';
 
 export default async ({ req, res, log, error }) => {
     const callerId = req.headers['x-appwrite-user-id'];
@@ -29,8 +31,42 @@ export default async ({ req, res, log, error }) => {
     try {
         const body = req.bodyJson ?? JSON.parse(req.body || '{}');
         const { action } = body;
+
+        if (action === 'create_profile') {
+            const existing = await databases.getDocument(DATABASE_ID, USERS, callerId).catch(() => null);
+            if (existing) return res.json({ success: true, existed: true });
+            // Nom et e-mail viennent du compte lui-même ; à défaut (droit users.read absent), de la demande.
+            let account = null;
+            try {
+                account = await new Users(client).get(callerId);
+            } catch {
+                account = null;
+            }
+            const profile = buildNewProfile({
+                userId: callerId,
+                name: account?.name ?? body.name,
+                email: account?.email ?? body.email,
+                phone: body.phone,
+                now: new Date().toISOString(),
+            });
+            try {
+                await databases.createDocument(DATABASE_ID, USERS, callerId, profile);
+            } catch (e) {
+                if (e.code === 409) return res.json({ success: true, existed: true });
+                throw e;
+            }
+            return res.json({ success: true, existed: false });
+        }
+
         const caller = await databases.getDocument(DATABASE_ID, USERS, callerId);
         if (caller.isBanned) return res.json({ success: false, error: 'Compte suspendu.' }, 403);
+
+        if (action === 'set_phone') {
+            const phone = cleanPhone(body.phone);
+            if (!phone) return res.json({ success: false, error: 'Numéro invalide.' });
+            await databases.updateDocument(DATABASE_ID, USERS, callerId, { phone });
+            return res.json({ success: true, phone });
+        }
 
         if (action === 'set_avatar') {
             const fileId = String(body.fileId || '');

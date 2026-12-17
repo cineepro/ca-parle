@@ -30,3 +30,43 @@ export function fileIdFromUrl(url, bucketId) {
     const m = String(url || '').match(new RegExp(`/buckets/${bucketId}/files/([^/]+)/view`));
     return m ? m[1] : null;
 }
+
+
+/** Numéro au format international (+ suivi de 8 à 15 chiffres) ; chaîne vide si absent ou invalide. */
+export function cleanPhone(raw) {
+    const p = String(raw ?? '').trim();
+    return /^\+[1-9]\d{7,14}$/.test(p) ? p : '';
+}
+
+/**
+ * Profil d'un nouveau compte. Toutes les valeurs sensibles (modérateur, solde, réputation…) sont posées ici,
+ * jamais reprises de l'appareil de l'utilisateur.
+ */
+export function buildNewProfile({ userId, name, email, phone, now }) {
+    return {
+        userId,
+        name: String(name || '').slice(0, 100),
+        email: String(email || '').slice(0, 255),
+        phone: cleanPhone(phone),
+        avatarUrl: '',
+        followers: 0,
+        following: 0,
+        isVerified: false,
+        isCreative: false,
+        balance: 0,
+        bio: '',
+        gossipLevel: 1,
+        reputationScore: 0,
+        reliabilityIndex: 50,
+        storiesCount: 0,
+        revelationsCount: 0,
+        commentsCount: 0,
+        predictionsCorrect: 0,
+        predictionsTotal: 0,
+        defaultAnonymous: false,
+        isModerator: false,
+        isBanned: false,
+        newsletterOptOut: false,
+        createdAt: now,
+    };
+}
