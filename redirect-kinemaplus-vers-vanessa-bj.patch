@@ -1,0 +1,34 @@
+From c8d21b1154def2b6b695e635458bd3b398e83557 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 19:40:41 +0100
+Subject: [PATCH] Rediriger kinemaplus.com vers vanessa.bj (301)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Ajoute dans public/_redirects la règle qui redirige automatiquement
+kinemaplus.com et www.kinemaplus.com vers vanessa.bj, sur le même
+modèle que la redirection déjà en place de kinemao.netlify.app vers
+kinemaplus.com. À activer une fois que vanessa.bj est acheté, ajouté
+comme domaine personnalisé sur le site Netlify et vérifié par DNS.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014AeYFXrj9xF3U35xtcuSX3
+---
+ public/_redirects | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/public/_redirects b/public/_redirects
+index 179e23f..3ba1ba9 100644
+--- a/public/_redirects
++++ b/public/_redirects
+@@ -1 +1,3 @@
+-https://kinemao.netlify.app/*  https://kinemaplus.com/:splat  301!
+\ No newline at end of file
++https://kinemao.netlify.app/*  https://kinemaplus.com/:splat  301!
++https://kinemaplus.com/*  https://vanessa.bj/:splat  301!
++https://www.kinemaplus.com/*  https://vanessa.bj/:splat  301!
+\ No newline at end of file
+-- 
+2.43.0
+
