@@ -1,0 +1,3093 @@
+From be88df0560ee5c251c02822abdfd746d73633f77 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:42:00 +0100
+Subject: [PATCH] =?UTF-8?q?feat(cahier):=20rappels,=20=C3=A9criture=20par?=
+ =?UTF-8?q?=20Vanessa,=20pertinence,=20programmes?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Refonte de « Mon cahier » selon les 7 points convenus, en minimisant la
+consommation de tokens Claude et en gardant tout modifiable par la
+personne depuis la page, même ce que Vanessa écrit :
+
+- rappels programmés sans appel à Claude (nouvelle Function cron
+  notebook-reminders, textes choisis parmi des modèles écrits à
+  l'avance, aucune heure calme contrairement aux rappels pub) ;
+- Vanessa peut noter/modifier/terminer une note en discutant (function
+  calling Claude, borné à un seul aller-retour, aucun outil de
+  suppression) ;
+- détection de date en français 100% locale (frenchDateParser.js,
+  règles + regex, zéro appel réseau) ;
+- classement par pertinence (mots-clés, local) au-delà de 15 notes,
+  recency inchangée en dessous ;
+- programmes/listes à cocher, marquer fait (avec reprogrammation si
+  récurrence), filtre/tri/éditeur de rappel côté page.
+
+Toute écriture (page ou Vanessa) passe par le même module partagé
+(_shared/notebookWrites.js) : aucune note « spéciale » selon qui l'a
+écrite.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014AeYFXrj9xF3U35xtcuSX3
+---
+ docs/CAHIER-V2.md                             |  95 +++++++
+ functions/_shared/frenchDateParser.js         | 139 ++++++++++
+ functions/_shared/notebookWrites.js           | 158 +++++++++++
+ .../_shared/test/frenchDateParser.test.mjs    |  73 +++++
+ .../manage-notes/src/frenchDateParser.js      | 142 ++++++++++
+ functions/manage-notes/src/main.js            | 100 ++-----
+ functions/manage-notes/src/notebookWrites.js  | 161 +++++++++++
+ functions/manage-notes/test/main.test.mjs     | 155 +++++++++++
+ functions/notebook-reminders/package.json     |   9 +
+ .../src/frenchDateParser.js                   | 142 ++++++++++
+ functions/notebook-reminders/src/logic.js     |  57 ++++
+ functions/notebook-reminders/src/main.js      | 118 ++++++++
+ .../notebook-reminders/src/notebookWrites.js  | 161 +++++++++++
+ .../notebook-reminders/test/logic.test.mjs    |  37 +++
+ .../notebook-reminders/test/main.test.mjs     | 104 +++++++
+ .../send-message/src/frenchDateParser.js      | 142 ++++++++++
+ functions/send-message/src/main.js            | 110 ++++++--
+ functions/send-message/src/notebookTools.js   | 110 ++++++++
+ functions/send-message/src/notebookWrites.js  | 161 +++++++++++
+ .../send-message/test/notebookTools.test.mjs  | 101 +++++++
+ scripts/setupNotebookV2.mjs                   |  52 ++++
+ scripts/syncPersona.mjs                       |   2 +
+ src/features/notes/services/notesService.ts   |  58 +++-
+ src/pages/NotesPage.tsx                       | 255 ++++++++++++++++--
+ 24 files changed, 2524 insertions(+), 118 deletions(-)
+ create mode 100644 docs/CAHIER-V2.md
+ create mode 100644 functions/_shared/frenchDateParser.js
+ create mode 100644 functions/_shared/notebookWrites.js
+ create mode 100644 functions/_shared/test/frenchDateParser.test.mjs
+ create mode 100644 functions/manage-notes/src/frenchDateParser.js
+ create mode 100644 functions/manage-notes/src/notebookWrites.js
+ create mode 100644 functions/manage-notes/test/main.test.mjs
+ create mode 100644 functions/notebook-reminders/package.json
+ create mode 100644 functions/notebook-reminders/src/frenchDateParser.js
+ create mode 100644 functions/notebook-reminders/src/logic.js
+ create mode 100644 functions/notebook-reminders/src/main.js
+ create mode 100644 functions/notebook-reminders/src/notebookWrites.js
+ create mode 100644 functions/notebook-reminders/test/logic.test.mjs
+ create mode 100644 functions/notebook-reminders/test/main.test.mjs
+ create mode 100644 functions/send-message/src/frenchDateParser.js
+ create mode 100644 functions/send-message/src/notebookTools.js
+ create mode 100644 functions/send-message/src/notebookWrites.js
+ create mode 100644 functions/send-message/test/notebookTools.test.mjs
+ create mode 100644 scripts/setupNotebookV2.mjs
+
+diff --git a/docs/CAHIER-V2.md b/docs/CAHIER-V2.md
+new file mode 100644
+index 0000000..b69d639
+--- /dev/null
++++ b/docs/CAHIER-V2.md
+@@ -0,0 +1,95 @@
++# Mon cahier v2 — rappels, écriture par Vanessa, pertinence, programmes
++
++Refonte de « Mon cahier » (notes personnelles) : avant, une note n'avait qu'un titre et un contenu, et Vanessa ne
++faisait que **lire** tout le cahier d'un coup quand le connecteur était actif. Cette version ajoute les 7 points
++convenus, avec une contrainte qui a guidé chaque choix : **ne pas augmenter la consommation de tokens Claude**, et
++garantir que **tout ce que Vanessa écrit reste modifiable par la personne** depuis la page « Mon cahier » — même
++champs, même code, aucune note « spéciale ».
++
++## Les 7 points, et comment chacun évite le coût Claude
++
++1. **Rappels programmés** — `notebook-reminders` (nouvelle Function, cron) envoie le rappel à l'heure dite, sans
++   appel à Claude : le texte du message est choisi parmi des modèles écrits à l'avance (`src/logic.js`), avec le
++   ton rue/nouchi de Vanessa, tiré au sort de façon déterministe (même note → même modèle, pour rester simple à
++   tester). Contrairement aux rappels Premium publicitaires (`ads-reminders`), **aucune suppression « heures
++   calmes » 20h–8h** n'est appliquée ici : l'heure du rappel est celle que la personne (ou Vanessa en son nom) a
++   choisie pour SA note, ce n'est pas une sollicitation de Vanessa sur son propre calendrier.
++2. **Vanessa peut écrire, pas seulement lire** — en mode « Mon cahier » seulement, `send-message` donne à Claude
++   trois outils (`noter`, `modifier_note`, `terminer_note` — function calling natif de l'API Messages). Borné à
++   **un seul aller-retour** (pas de boucle agent) : Claude propose un appel d'outil, le serveur l'exécute, puis un
++   unique second appel à Claude referme la réponse. Pas d'outil de suppression — volontaire : la personne supprime
++   uniquement depuis la page, pour éviter une suppression accidentelle en discutant.
++3. **Détection de date en français, sans Claude** — `functions/_shared/frenchDateParser.js` : règles + expressions
++   régulières (« demain », « jeudi à 15h », « dans 3 jours », « le 12 janvier »...), aucun appel réseau, aucun
++   token. Utilisé à la fois par l'action `detect_date` (page) et par les outils de Vanessa (elle transmet la
++   **phrase brute** en français, ex. « jeudi à 15h » — jamais une date qu'elle calculerait elle-même, qui serait
++   peu fiable).
++4. **Pertinence plutôt que tout déverser** — en dessous de 15 notes, rien ne change (ordre par date, comme avant).
++   Au-delà, `rankNotesByKeywords` (dans `send-message/src/main.js`) classe les notes par recoupement de mots avec
++   le dernier message de la personne, **en local, sans appel à Claude** (volontairement pas de relecture via
++   Qdrant ni via `selectRelevantKnowledge`, qui elle appelle Claude).
++5. **Programmes / listes à cocher** — champ `items` (JSON : `[{text, done}]`), modifiable à la fois depuis la page
++   (cases à cocher) et par Vanessa (elle les voit, les complète si on le lui demande).
++6. **Marquer fait en discutant** — outil `terminer_note` ; si la note a une récurrence, elle est **reprogrammée**
++   (prochaine échéance) plutôt que close.
++7. **Polish de la page** — recherche (déjà là), + filtre Toutes/En cours/Faites, tri par rappel à venir en premier,
++   réglage du rappel (phrase en français avec bouton « Détecter », ou champ date/heure direct), récurrence,
++   éditeur de programme, bascule fait/à refaire.
++
++## Ce qui a changé dans le code
++
++- `functions/_shared/frenchDateParser.js` et `functions/_shared/notebookWrites.js` (nouveaux, partagés) :
++  logique commune de lecture/écriture d'une note, recopiée par `scripts/syncPersona.mjs` dans `manage-notes`,
++  `send-message` et `notebook-reminders`. **Un seul endroit** pour les règles (limites de taille, champs valides) :
++  garantit que la page et Vanessa passent par exactement le même code.
++- `functions/manage-notes/src/main.js` : actions `complete` et `detect_date` ajoutées ; `create`/`update` acceptent
++  désormais `items`, `rappelAt`, `recurrence`, `status`.
++- `functions/notebook-reminders/` (nouvelle Function, cron) : envoie le rappel dans la conversation
++  utilisateur↔Vanessa (message + notification + push), comme `vanessa-checkin`/`ads-reminders`, mais sans aucun
++  appel à Claude.
++- `functions/send-message/src/notebookTools.js` (nouveau) : les 3 outils de Vanessa pour le cahier.
++- `functions/send-message/src/main.js` : contexte du cahier enrichi (id, statut, rappel de chaque note dans le
++  texte donné à Vanessa), classement par pertinence au-delà de 15 notes, et le point d'entrée du function calling
++  (borné à un aller-retour).
++- `src/features/notes/services/notesService.ts` et `src/pages/NotesPage.tsx` (front) : nouveaux champs exposés
++  (rappel, récurrence, programme, statut), détection de date côté page, filtre et tri.
++
++## Installation (une fois, côté Appwrite)
++
++1. `scripts/setupNotebookV2.mjs` — ajoute les attributs `rappelAt`, `recurrence`, `status`, `items`,
++   `lastReminderSentAt` + index à la collection de notes **existante** (elle ne la recrée pas) :
++   ```
++   APPWRITE_ENDPOINT=... APPWRITE_PROJECT_ID=... APPWRITE_API_KEY=... \
++   APPWRITE_DATABASE_ID=... APPWRITE_COLLECTION_USER_NOTES=<id> \
++   node scripts/setupNotebookV2.mjs
++   ```
++   (clé API temporaire, à supprimer ensuite — comme d'habitude.)
++2. Créer la nouvelle Function **`notebook-reminders`** dans la Console Appwrite :
++   - Racine : `functions/notebook-reminders`, point d'entrée `src/main.js`, runtime Node.
++   - Exécution : **aucun accès** (cron seul), planification suggérée `*/15 * * * *`.
++   - Variables : `DATABASE_ID`, `COLLECTION_USER_NOTES`, `COLLECTION_CONVERSATIONS`, `COLLECTION_MESSAGES`,
++     `COLLECTION_NOTIFICATIONS`, `VANESSA_USER_ID`, `APPWRITE_API_KEY` (scopes documents.read/write + messaging
++     si la notification push est utilisée).
++3. Rien à changer sur le déploiement existant de `manage-notes` et `send-message` : le code est poussé par `git
++   push` comme d'habitude (`npm install` se fait automatiquement au déploiement Appwrite).
++4. Redéployer le site (front) pour avoir la page « Mon cahier » mise à jour.
++
++## Tests
++
++```
++cd functions/_shared && node --test test/*.test.mjs                               # 28/28
++cd functions/manage-notes && node --experimental-test-module-mocks --test test/main.test.mjs   # 16/16
++cd functions/notebook-reminders && node --experimental-test-module-mocks --test test/*.test.mjs # 7+7
++cd functions/send-message && node --experimental-test-module-mocks --test test/*.test.mjs       # tout, dont notebookTools.test.mjs 9/9
++```
++(`npm install` nécessaire dans chaque dossier de Function avant de lancer ses tests — `node_modules` n'est jamais commité.)
++
++## Limites connues / choix volontaires
++
++- Pas d'outil de suppression pour Vanessa : seule la page le permet.
++- Pas de « heures calmes » sur les rappels du cahier (contrairement aux rappels publicitaires) : volontaire, voir
++  point 1.
++- Le classement par pertinence (point 4) ne se déclenche qu'au-delà de 15 notes — en dessous, comportement
++  identique à l'ancienne version.
++- La détection de date est volontairement « prudente » : si elle ne reconnaît rien, elle ne devine pas (renvoie
++  `null`/erreur) plutôt que de risquer un mauvais rappel.
+diff --git a/functions/_shared/frenchDateParser.js b/functions/_shared/frenchDateParser.js
+new file mode 100644
+index 0000000..44de8f9
+--- /dev/null
++++ b/functions/_shared/frenchDateParser.js
+@@ -0,0 +1,139 @@
++// functions/_shared/frenchDateParser.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Détecte une date/heure écrite en français courant dans le texte d'une note, pour proposer
++// un rappel SANS appeler Claude (règles + regex uniquement — aucun coût de token, aucune latence
++// d'appel modèle). Ce n'est pas un parseur exhaustif : il couvre les tournures les plus
++// fréquentes (demain, jeudi, dans 3 jours, à 15h, le 12/01...). Quand rien n'est reconnu avec
++// assez de certitude, on renvoie null plutôt que de deviner — mieux vaut qu'une personne pose
++// elle-même la date que de lui fixer un rappel au mauvais moment.
++//
++// Toutes les dates sont calculées et renvoyées en heure du Bénin (UTC+1, pas d'heure d'été —
++// même convention que functions/_shared/campaignDates.js).
++
++const BENIN_OFFSET_MS = 3600000;
++
++const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
++const MOIS = ['janvier', 'février', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'aout', 'septembre', 'octobre', 'novembre', 'décembre', 'decembre'];
++const MOIS_NUM = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 };
++
++/** "maintenant", en heure du Bénin, sous forme de pièces { y, m, d, h, min }. */
++function beninNow(now = new Date()) {
++    const b = new Date(now.getTime() + BENIN_OFFSET_MS);
++    return { y: b.getUTCFullYear(), m: b.getUTCMonth() + 1, d: b.getUTCDate(), h: b.getUTCHours(), min: b.getUTCMinutes(), dow: b.getUTCDay() };
++}
++
++/** Construit l'ISO UTC correspondant à une heure "locale Bénin" donnée en pièces. */
++function toIso({ y, m, d, h = 8, min = 0 }) {
++    const utcMs = Date.UTC(y, m - 1, d, h, min, 0) - BENIN_OFFSET_MS;
++    return new Date(utcMs).toISOString();
++}
++
++function addDays({ y, m, d }, n) {
++    const t = Date.UTC(y, m - 1, d) + n * 86400000;
++    const dt = new Date(t);
++    return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
++}
++
++/** Cherche une heure du type "15h", "15h30", "9h", "midi", "minuit" — renvoie { h, min } ou null. */
++function findTime(text) {
++    const midi = /\bmidi\b/i.test(text);
++    const minuit = /\bminuit\b/i.test(text);
++    if (midi) return { h: 12, min: 0 };
++    if (minuit) return { h: 0, min: 0 };
++    const m = text.match(/\b(\d{1,2})\s*[h:]\s*(\d{2})?\b/i);
++    if (m) {
++        const h = Number(m[1]);
++        const min = m[2] ? Number(m[2]) : 0;
++        if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return { h, min };
++    }
++    const soir = /\b(ce\s+)?soir\b/i.test(text);
++    const matin = /\b(ce\s+)?matin\b/i.test(text);
++    if (soir) return { h: 19, min: 0 };
++    if (matin) return { h: 8, min: 0 };
++    return null;
++}
++
++/**
++ * Détecte une date/heure dans `text`. Renvoie { iso, matchedText } ou null.
++ * `now` est injectable pour les tests.
++ */
++export function detectDateFr(text, now = new Date()) {
++    if (!text || typeof text !== 'string') return null;
++    const t = text.toLowerCase();
++    const base = beninNow(now);
++    const time = findTime(t);
++
++    // "dans X jour(s)/semaine(s)/heure(s)/minute(s)"
++    let m = t.match(/\bdans\s+(\d{1,3})\s*(jour|jours|semaine|semaines|heure|heures|minute|minutes)\b/);
++    if (m) {
++        const n = Number(m[1]);
++        const unit = m[2];
++        if (unit.startsWith('heure') || unit.startsWith('minute')) {
++            const ms = unit.startsWith('heure') ? n * 3600000 : n * 60000;
++            return { iso: new Date(now.getTime() + ms).toISOString(), matchedText: m[0] };
++        }
++        const days = unit.startsWith('semaine') ? n * 7 : n;
++        const d = addDays(base, days);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++    }
++
++    // "après-demain"
++    if (/\baprès[\s-]demain\b/.test(t)) {
++        const d = addDays(base, 2);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'après-demain' };
++    }
++    // "demain"
++    if (/\bdemain\b/.test(t)) {
++        const d = addDays(base, 1);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'demain' };
++    }
++    // "aujourd'hui", "ce soir", "ce matin" seuls (sans jour nommé)
++    if (/\baujourd.?hui\b/.test(t) || (time && /\b(ce\s+soir|ce\s+matin)\b/.test(t))) {
++        return { iso: toIso({ ...base, ...(time || { h: base.h + 1, min: 0 }) }), matchedText: t.match(/aujourd.?hui|ce\s+soir|ce\s+matin/)[0] };
++    }
++
++    // Jour de la semaine ("jeudi", "jeudi prochain") → le PROCHAIN jour portant ce nom (demain si c'est aujourd'hui).
++    for (let i = 0; i < JOURS.length; i += 1) {
++        const re = new RegExp(`\\b${JOURS[i]}\\b`);
++        if (re.test(t)) {
++            let delta = (i - base.dow + 7) % 7;
++            if (delta === 0) delta = 7; // "jeudi" dit un jeudi, pas aujourd'hui si on est déjà jeudi
++            const prochain = /\bprochain\b/.test(t);
++            const d = addDays(base, delta + (prochain && delta <= 7 ? 0 : 0));
++            return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: JOURS[i] };
++        }
++    }
++
++    // Date explicite "12/01", "12/01/2027", "12-01-2027"
++    m = t.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
++    if (m) {
++        const d = Number(m[1]);
++        const mo = Number(m[2]);
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (y < 100) y += 2000;
++        if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
++            let candidate = { y, m: mo, d };
++            // Sans année précisée et date déjà passée cette année : on suppose l'année prochaine.
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Date explicite "12 janvier", "3 mars 2027"
++    m = t.match(new RegExp(`\\b(\\d{1,2})\\s+(${MOIS.join('|')})(?:\\s+(\\d{4}))?\\b`));
++    if (m) {
++        const d = Number(m[1]);
++        const mo = MOIS_NUM[m[2]];
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (d >= 1 && d <= 31) {
++            let candidate = { y, m: mo, d };
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Une heure seule, sans jour nommé, n'est pas assez fiable (pourrait porter sur n'importe quel jour) :
++    // on ne propose rien plutôt que de deviner "aujourd'hui" à tort pour un évènement lointain.
++    return null;
++}
+diff --git a/functions/_shared/notebookWrites.js b/functions/_shared/notebookWrites.js
+new file mode 100644
+index 0000000..5d8966d
+--- /dev/null
++++ b/functions/_shared/notebookWrites.js
+@@ -0,0 +1,158 @@
++// functions/_shared/notebookWrites.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Logique commune de lecture/écriture d'une note du cahier personnel, partagée entre :
++//  - manage-notes (ce que la PERSONNE fait depuis la page « Mon cahier ») ;
++//  - send-message (ce que VANESSA fait pendant une discussion, via les outils Claude).
++// Un seul endroit pour les règles (limites de taille, qui a le droit de lire/écrire quoi,
++// champs valides) : la personne peut donc toujours modifier depuis la page une note que
++// Vanessa a créée ou changée — même code, mêmes champs, aucune différence de traitement
++// selon qui a écrit quoi.
++import { ID, Permission, Role, Query } from 'node-appwrite';
++import { detectDateFr } from './frenchDateParser.js';
++
++export const MAX_TITLE_CHARS = 120;
++export const MAX_CONTENT_CHARS = 5000;
++export const MAX_NOTES_PER_USER = 300;
++export const MAX_ITEMS = 20;
++export const MAX_ITEM_CHARS = 200;
++export const RECURRENCES = ['aucune', 'quotidien', 'hebdomadaire'];
++export const STATUSES = ['ouvert', 'fait'];
++
++const clean = (v, max) => String(v ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
++
++/** Checklist (« programme ») : tableau de { text, done }, stocké en JSON dans l'attribut `items` (string). */
++export function parseItems(raw) {
++    if (!raw) return [];
++    try {
++        const arr = JSON.parse(raw);
++        if (!Array.isArray(arr)) return [];
++        return arr.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true }));
++    } catch { return []; }
++}
++export function serializeItems(items) {
++    if (!Array.isArray(items) || items.length === 0) return '';
++    return JSON.stringify(items.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true })).filter((it) => it.text));
++}
++
++export function toPublicNote(d) {
++    return {
++        $id: d.$id,
++        title: d.title || '',
++        content: d.content || '',
++        items: parseItems(d.items),
++        rappelAt: d.rappelAt || null,
++        recurrence: RECURRENCES.includes(d.recurrence) ? d.recurrence : 'aucune',
++        status: STATUSES.includes(d.status) ? d.status : 'ouvert',
++        createdAt: d.createdAt || d.$createdAt,
++        updatedAt: d.updatedAt || d.$updatedAt,
++    };
++}
++
++/**
++ * Essaie de reconnaître une date/heure dans un texte pour PROPOSER un rappel — ne fixe
++ * jamais un rappel sans confirmation explicite de la personne (ou de Vanessa, qui doit
++ * toujours lui redire la date à voix haute avant de l'enregistrer : voir le prompt outil).
++ */
++export function suggestReminder(text, now = new Date()) {
++    const r = detectDateFr(text, now);
++    return r ? { rappelAt: r.iso, matchedText: r.matchedText } : null;
++}
++
++/** Lit une note et vérifie que `callerId` en est bien le propriétaire. Renvoie null sinon (jamais une erreur qui distinguerait « n'existe pas » de « pas à toi »). */
++export async function getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId }) {
++    if (!id) return null;
++    try {
++        const doc = await databases.getDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++        return doc.userId === callerId ? doc : null;
++    } catch { return null; }
++}
++
++export async function listNotes({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, limit = MAX_NOTES_PER_USER }) {
++    const result = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [
++        Query.equal('userId', callerId), Query.limit(limit),
++    ]);
++    return result.documents.map(toPublicNote).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
++}
++
++function validatePatch(body) {
++    const patch = {};
++    if (body.title !== undefined) patch.title = clean(body.title, MAX_TITLE_CHARS);
++    if (body.content !== undefined) patch.content = clean(body.content, MAX_CONTENT_CHARS);
++    if (body.items !== undefined) patch.items = serializeItems(body.items);
++    if (body.rappelAt !== undefined) {
++        if (body.rappelAt === null || body.rappelAt === '') patch.rappelAt = null;
++        else {
++            const t = Date.parse(body.rappelAt);
++            if (!Number.isFinite(t)) throw new Error('Date de rappel invalide.');
++            patch.rappelAt = new Date(t).toISOString();
++        }
++    }
++    if (body.recurrence !== undefined) {
++        if (!RECURRENCES.includes(body.recurrence)) throw new Error(`Récurrence inconnue : ${body.recurrence}`);
++        patch.recurrence = body.recurrence;
++    }
++    if (body.status !== undefined) {
++        if (!STATUSES.includes(body.status)) throw new Error(`Statut inconnu : ${body.status}`);
++        patch.status = body.status;
++    }
++    return patch;
++}
++
++export async function createNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, body }) {
++    const patch = validatePatch(body);
++    if (!patch.content && !patch.title) throw new Error('La note est vide.');
++    const existing = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [Query.equal('userId', callerId), Query.limit(1)]);
++    if (existing.total >= MAX_NOTES_PER_USER) throw new Error(`Tu as atteint la limite de ${MAX_NOTES_PER_USER} notes. Supprime-en pour en ajouter.`);
++    const now = new Date().toISOString();
++    const doc = await databases.createDocument(DATABASE_ID, COLLECTION_USER_NOTES, ID.unique(), {
++        userId: callerId,
++        title: patch.title || '',
++        content: patch.content || '',
++        items: patch.items || '',
++        rappelAt: patch.rappelAt || null,
++        recurrence: patch.recurrence || 'aucune',
++        status: patch.status || 'ouvert',
++        createdAt: now, updatedAt: now,
++    }, [Permission.read(Role.user(callerId)), Permission.update(Role.user(callerId)), Permission.delete(Role.user(callerId))]);
++    return toPublicNote(doc);
++}
++
++export async function updateNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, body }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = validatePatch(body);
++    patch.updatedAt = new Date().toISOString();
++    const nextTitle = patch.title ?? note.title;
++    const nextContent = patch.content ?? note.content;
++    if (!nextTitle && !nextContent) throw new Error('La note ne peut pas être entièrement vide — supprime-la plutôt.');
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++/** Prochaine échéance d'une note récurrente, à partir de la dernière — utilisé ici et par la Function notebook-reminders. */
++export function nextOccurrence(rappelAtIso, recurrence) {
++    const stepMs = recurrence === 'quotidien' ? 86400000 : 604800000; // 'hebdomadaire' ou toute autre valeur : 7 jours
++    return new Date(Date.parse(rappelAtIso) + stepMs).toISOString();
++}
++
++/** Marque une note faite / à refaire. Si une récurrence est réglée, programme directement la prochaine échéance plutôt que de clore la note pour de bon. */
++export async function completeNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, done = true }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = { updatedAt: new Date().toISOString() };
++    if (done && note.recurrence && note.recurrence !== 'aucune' && note.rappelAt) {
++        patch.rappelAt = nextOccurrence(note.rappelAt, note.recurrence);
++        patch.status = 'ouvert'; // la récurrence reprogramme, ne clôt pas
++    } else {
++        patch.status = done ? 'fait' : 'ouvert';
++    }
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++export async function deleteNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    await databases.deleteDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++}
+diff --git a/functions/_shared/test/frenchDateParser.test.mjs b/functions/_shared/test/frenchDateParser.test.mjs
+new file mode 100644
+index 0000000..6ea36b4
+--- /dev/null
++++ b/functions/_shared/test/frenchDateParser.test.mjs
+@@ -0,0 +1,73 @@
++// node --test functions/_shared/test/frenchDateParser.test.mjs
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { detectDateFr } from '../frenchDateParser.js';
++
++// Référence fixe pour des tests reproductibles : mercredi 2026-12-16 10:00 (heure du Bénin, UTC+1) → 09:00 UTC.
++const NOW = new Date('2026-12-16T09:00:00.000Z');
++
++test('rien à signaler dans un texte sans aucune date', () => {
++    assert.equal(detectDateFr('acheter du riz et des tomates', NOW), null);
++});
++
++test('"demain" → le jour suivant, 8h par défaut', () => {
++    const r = detectDateFr('rendez-vous demain', NOW);
++    assert.ok(r);
++    assert.equal(r.iso, '2026-12-17T07:00:00.000Z'); // 17/12 08:00 Bénin = 07:00 UTC
++});
++
++test('"demain à 15h" → le jour suivant à l\'heure précisée', () => {
++    const r = detectDateFr('rendez-vous demain à 15h', NOW);
++    assert.equal(r.iso, '2026-12-17T14:00:00.000Z');
++});
++
++test('"après-demain" → +2 jours', () => {
++    const r = detectDateFr('après-demain faut pas oublier', NOW);
++    assert.equal(r.iso.slice(0, 10), '2026-12-18');
++});
++
++test('jour de la semaine nommé → la prochaine occurrence (jamais aujourd\'hui)', () => {
++    // NOW est un mercredi. "mercredi" doit donc pointer sur le mercredi SUIVANT (+7j), pas aujourd'hui.
++    const r = detectDateFr('mercredi prochain faut payer', NOW);
++    assert.equal(r.iso.slice(0, 10), '2026-12-23');
++});
++
++test('"vendredi à 9h" (NOW = mercredi) → ce vendredi, dans 2 jours', () => {
++    const r = detectDateFr('vendredi à 9h rdv médecin', NOW);
++    assert.equal(r.iso, '2026-12-18T08:00:00.000Z');
++});
++
++test('"dans 3 jours"', () => {
++    const r = detectDateFr('relancer dans 3 jours', NOW);
++    assert.equal(r.iso.slice(0, 10), '2026-12-19');
++});
++
++test('"dans 2 heures"', () => {
++    const r = detectDateFr('rappelle-moi dans 2 heures', NOW);
++    assert.equal(r.iso, new Date(NOW.getTime() + 2 * 3600000).toISOString());
++});
++
++test('date explicite jj/mm sans année, déjà passée cette année → année suivante', () => {
++    // NOW = 16/12/2026. "01/01" est déjà passé cette année pour la logique de comparaison large ? Non : 01/01 < 16/12 donc → 2027.
++    const r = detectDateFr('le 01/01 bonne année', NOW);
++    assert.equal(r.iso.slice(0, 10), '2027-01-01');
++});
++
++test('date explicite jj/mm à venir cette année → année courante', () => {
++    const r = detectDateFr('le 24/12 réveillon', NOW);
++    assert.equal(r.iso.slice(0, 10), '2026-12-24');
++});
++
++test('date en toutes lettres "12 janvier"', () => {
++    const r = detectDateFr('paiement le 12 janvier', NOW);
++    assert.equal(r.iso.slice(0, 10), '2027-01-12');
++});
++
++test('"midi" et "minuit" sont reconnus comme heures', () => {
++    assert.equal(detectDateFr('demain à midi', NOW).iso, '2026-12-17T11:00:00.000Z');
++    assert.equal(detectDateFr('demain à minuit', NOW).iso, '2026-12-16T23:00:00.000Z');
++});
++
++test('une heure seule, sans jour nommé, n\'est pas assez fiable → null', () => {
++    assert.equal(detectDateFr('on se voit à 15h', NOW), null);
++});
+diff --git a/functions/manage-notes/src/frenchDateParser.js b/functions/manage-notes/src/frenchDateParser.js
+new file mode 100644
+index 0000000..6e06d2e
+--- /dev/null
++++ b/functions/manage-notes/src/frenchDateParser.js
+@@ -0,0 +1,142 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/frenchDateParser.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/frenchDateParser.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Détecte une date/heure écrite en français courant dans le texte d'une note, pour proposer
++// un rappel SANS appeler Claude (règles + regex uniquement — aucun coût de token, aucune latence
++// d'appel modèle). Ce n'est pas un parseur exhaustif : il couvre les tournures les plus
++// fréquentes (demain, jeudi, dans 3 jours, à 15h, le 12/01...). Quand rien n'est reconnu avec
++// assez de certitude, on renvoie null plutôt que de deviner — mieux vaut qu'une personne pose
++// elle-même la date que de lui fixer un rappel au mauvais moment.
++//
++// Toutes les dates sont calculées et renvoyées en heure du Bénin (UTC+1, pas d'heure d'été —
++// même convention que functions/_shared/campaignDates.js).
++
++const BENIN_OFFSET_MS = 3600000;
++
++const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
++const MOIS = ['janvier', 'février', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'aout', 'septembre', 'octobre', 'novembre', 'décembre', 'decembre'];
++const MOIS_NUM = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 };
++
++/** "maintenant", en heure du Bénin, sous forme de pièces { y, m, d, h, min }. */
++function beninNow(now = new Date()) {
++    const b = new Date(now.getTime() + BENIN_OFFSET_MS);
++    return { y: b.getUTCFullYear(), m: b.getUTCMonth() + 1, d: b.getUTCDate(), h: b.getUTCHours(), min: b.getUTCMinutes(), dow: b.getUTCDay() };
++}
++
++/** Construit l'ISO UTC correspondant à une heure "locale Bénin" donnée en pièces. */
++function toIso({ y, m, d, h = 8, min = 0 }) {
++    const utcMs = Date.UTC(y, m - 1, d, h, min, 0) - BENIN_OFFSET_MS;
++    return new Date(utcMs).toISOString();
++}
++
++function addDays({ y, m, d }, n) {
++    const t = Date.UTC(y, m - 1, d) + n * 86400000;
++    const dt = new Date(t);
++    return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
++}
++
++/** Cherche une heure du type "15h", "15h30", "9h", "midi", "minuit" — renvoie { h, min } ou null. */
++function findTime(text) {
++    const midi = /\bmidi\b/i.test(text);
++    const minuit = /\bminuit\b/i.test(text);
++    if (midi) return { h: 12, min: 0 };
++    if (minuit) return { h: 0, min: 0 };
++    const m = text.match(/\b(\d{1,2})\s*[h:]\s*(\d{2})?\b/i);
++    if (m) {
++        const h = Number(m[1]);
++        const min = m[2] ? Number(m[2]) : 0;
++        if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return { h, min };
++    }
++    const soir = /\b(ce\s+)?soir\b/i.test(text);
++    const matin = /\b(ce\s+)?matin\b/i.test(text);
++    if (soir) return { h: 19, min: 0 };
++    if (matin) return { h: 8, min: 0 };
++    return null;
++}
++
++/**
++ * Détecte une date/heure dans `text`. Renvoie { iso, matchedText } ou null.
++ * `now` est injectable pour les tests.
++ */
++export function detectDateFr(text, now = new Date()) {
++    if (!text || typeof text !== 'string') return null;
++    const t = text.toLowerCase();
++    const base = beninNow(now);
++    const time = findTime(t);
++
++    // "dans X jour(s)/semaine(s)/heure(s)/minute(s)"
++    let m = t.match(/\bdans\s+(\d{1,3})\s*(jour|jours|semaine|semaines|heure|heures|minute|minutes)\b/);
++    if (m) {
++        const n = Number(m[1]);
++        const unit = m[2];
++        if (unit.startsWith('heure') || unit.startsWith('minute')) {
++            const ms = unit.startsWith('heure') ? n * 3600000 : n * 60000;
++            return { iso: new Date(now.getTime() + ms).toISOString(), matchedText: m[0] };
++        }
++        const days = unit.startsWith('semaine') ? n * 7 : n;
++        const d = addDays(base, days);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++    }
++
++    // "après-demain"
++    if (/\baprès[\s-]demain\b/.test(t)) {
++        const d = addDays(base, 2);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'après-demain' };
++    }
++    // "demain"
++    if (/\bdemain\b/.test(t)) {
++        const d = addDays(base, 1);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'demain' };
++    }
++    // "aujourd'hui", "ce soir", "ce matin" seuls (sans jour nommé)
++    if (/\baujourd.?hui\b/.test(t) || (time && /\b(ce\s+soir|ce\s+matin)\b/.test(t))) {
++        return { iso: toIso({ ...base, ...(time || { h: base.h + 1, min: 0 }) }), matchedText: t.match(/aujourd.?hui|ce\s+soir|ce\s+matin/)[0] };
++    }
++
++    // Jour de la semaine ("jeudi", "jeudi prochain") → le PROCHAIN jour portant ce nom (demain si c'est aujourd'hui).
++    for (let i = 0; i < JOURS.length; i += 1) {
++        const re = new RegExp(`\\b${JOURS[i]}\\b`);
++        if (re.test(t)) {
++            let delta = (i - base.dow + 7) % 7;
++            if (delta === 0) delta = 7; // "jeudi" dit un jeudi, pas aujourd'hui si on est déjà jeudi
++            const prochain = /\bprochain\b/.test(t);
++            const d = addDays(base, delta + (prochain && delta <= 7 ? 0 : 0));
++            return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: JOURS[i] };
++        }
++    }
++
++    // Date explicite "12/01", "12/01/2027", "12-01-2027"
++    m = t.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
++    if (m) {
++        const d = Number(m[1]);
++        const mo = Number(m[2]);
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (y < 100) y += 2000;
++        if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
++            let candidate = { y, m: mo, d };
++            // Sans année précisée et date déjà passée cette année : on suppose l'année prochaine.
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Date explicite "12 janvier", "3 mars 2027"
++    m = t.match(new RegExp(`\\b(\\d{1,2})\\s+(${MOIS.join('|')})(?:\\s+(\\d{4}))?\\b`));
++    if (m) {
++        const d = Number(m[1]);
++        const mo = MOIS_NUM[m[2]];
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (d >= 1 && d <= 31) {
++            let candidate = { y, m: mo, d };
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Une heure seule, sans jour nommé, n'est pas assez fiable (pourrait porter sur n'importe quel jour) :
++    // on ne propose rien plutôt que de deviner "aujourd'hui" à tort pour un évènement lointain.
++    return null;
++}
+diff --git a/functions/manage-notes/src/main.js b/functions/manage-notes/src/main.js
+index 33bf186..1c5eda4 100644
+--- a/functions/manage-notes/src/main.js
++++ b/functions/manage-notes/src/main.js
+@@ -1,25 +1,23 @@
+ // functions/manage-notes/src/main.js — Vanessa
+ // Cahier de notes personnel. Chaque utilisateur ne voit et ne modifie QUE ses propres notes.
+ //   { action: 'list' }
+-//   { action: 'create', title?, content }
+-//   { action: 'update', id, title?, content? }
++//   { action: 'create', title?, content?, items?, rappelAt?, recurrence?, status? }
++//   { action: 'update', id, title?, content?, items?, rappelAt?, recurrence?, status? }
++//   { action: 'complete', id, done? }   — marque fait/à refaire ; reprogramme si récurrence
+ //   { action: 'delete', id }
++//   { action: 'detect_date', text }    — reconnaît une date en français dans `text`, SANS rien écrire
++//                                         (aucun appel à Claude : règles + regex, coût zéro)
+ //
+ // Passe par une Function (clé serveur) plutôt que par le SDK du navigateur : l'identité
+ // vient de l'en-tête x-appwrite-user-id (non falsifiable), et les permissions de chaque
+ // note sont posées ici, sans dépendre d'un réglage de collection côté Appwrite.
+-import { Client, Databases, Query, ID, Permission, Role } from 'node-appwrite';
+-
+-const MAX_TITLE_CHARS = 120;
+-const MAX_CONTENT_CHARS = 5000;
+-const MAX_NOTES_PER_USER = 300;
+-
+-const clean = (v, max) => String(v ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
+-
+-const toPublic = (d) => ({
+-    $id: d.$id, title: d.title || '', content: d.content || '',
+-    createdAt: d.createdAt || d.$createdAt, updatedAt: d.updatedAt || d.$updatedAt,
+-});
++//
++// Toute note créée ou changée par VANESSA (depuis une conversation, via send-message) passe
++// PAR CE MÊME CODE (notebookWrites.js, partagé) — la personne peut donc toujours la retrouver,
++// la modifier ou la supprimer depuis « Mon cahier », exactement comme une note qu'elle a tapée
++// elle-même. Aucune différence de traitement selon qui a écrit quoi.
++import { Client, Databases } from 'node-appwrite';
++import { listNotes, createNote, updateNote, completeNote, deleteNote, suggestReminder } from './notebookWrites.js';
+ 
+ export default async ({ req, res, error }) => {
+     const callerId = req.headers['x-appwrite-user-id'];
+@@ -40,72 +38,28 @@ export default async ({ req, res, error }) => {
+     try {
+         const body = req.bodyJson ?? JSON.parse(req.body || '{}');
+         const { action, id } = body;
+-
+-        // Une note n'est accessible que par son propriétaire — vérifié à chaque lecture/écriture.
+-        const getOwned = async () => {
+-            if (!id) return null;
+-            try {
+-                const doc = await databases.getDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
+-                return doc.userId === callerId ? doc : null;
+-            } catch {
+-                return null;
+-            }
+-        };
++        const ctx = { databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId };
+ 
+         switch (action) {
+-            case 'list': {
+-                const result = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [
+-                    Query.equal('userId', callerId),
+-                    Query.limit(MAX_NOTES_PER_USER),
+-                ]);
+-                // Tri ici plutôt que dans la requête : aucun index supplémentaire à créer.
+-                const notes = result.documents
+-                    .map(toPublic)
+-                    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+-                return res.json({ success: true, notes });
+-            }
++            case 'list':
++                return res.json({ success: true, notes: await listNotes(ctx) });
+ 
+-            case 'create': {
+-                const content = clean(body.content, MAX_CONTENT_CHARS);
+-                const title = clean(body.title, MAX_TITLE_CHARS);
+-                if (!content && !title) return res.json({ success: false, error: 'La note est vide.' });
++            case 'create':
++                return res.json({ success: true, note: await createNote({ ...ctx, body }) });
+ 
+-                const existing = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [
+-                    Query.equal('userId', callerId), Query.limit(1),
+-                ]);
+-                if (existing.total >= MAX_NOTES_PER_USER) {
+-                    return res.json({ success: false, error: `Tu as atteint la limite de ${MAX_NOTES_PER_USER} notes. Supprime-en pour en ajouter.` });
+-                }
++            case 'update':
++                return res.json({ success: true, note: await updateNote({ ...ctx, id, body }) });
+ 
+-                const now = new Date().toISOString();
+-                const doc = await databases.createDocument(DATABASE_ID, COLLECTION_USER_NOTES, ID.unique(), {
+-                    userId: callerId, title, content, createdAt: now, updatedAt: now,
+-                }, [
+-                    Permission.read(Role.user(callerId)),
+-                    Permission.update(Role.user(callerId)),
+-                    Permission.delete(Role.user(callerId)),
+-                ]);
+-                return res.json({ success: true, note: toPublic(doc) });
+-            }
++            case 'complete':
++                return res.json({ success: true, note: await completeNote({ ...ctx, id, done: body.done !== false }) });
+ 
+-            case 'update': {
+-                const note = await getOwned();
+-                if (!note) return res.json({ success: false, error: 'Note introuvable.' });
+-                const patch = { updatedAt: new Date().toISOString() };
+-                if (body.title !== undefined) patch.title = clean(body.title, MAX_TITLE_CHARS);
+-                if (body.content !== undefined) patch.content = clean(body.content, MAX_CONTENT_CHARS);
+-                if (!(patch.title ?? note.title) && !(patch.content ?? note.content)) {
+-                    return res.json({ success: false, error: 'La note ne peut pas être entièrement vide — supprime-la plutôt.' });
+-                }
+-                const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
+-                return res.json({ success: true, note: toPublic(doc) });
+-            }
+-
+-            case 'delete': {
+-                const note = await getOwned();
+-                if (!note) return res.json({ success: false, error: 'Note introuvable.' });
+-                await databases.deleteDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++            case 'delete':
++                await deleteNote({ ...ctx, id });
+                 return res.json({ success: true });
++
++            case 'detect_date': {
++                const suggestion = suggestReminder(String(body.text || ''));
++                return res.json({ success: true, suggestion });
+             }
+ 
+             default:
+diff --git a/functions/manage-notes/src/notebookWrites.js b/functions/manage-notes/src/notebookWrites.js
+new file mode 100644
+index 0000000..4a768f8
+--- /dev/null
++++ b/functions/manage-notes/src/notebookWrites.js
+@@ -0,0 +1,161 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/notebookWrites.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/notebookWrites.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Logique commune de lecture/écriture d'une note du cahier personnel, partagée entre :
++//  - manage-notes (ce que la PERSONNE fait depuis la page « Mon cahier ») ;
++//  - send-message (ce que VANESSA fait pendant une discussion, via les outils Claude).
++// Un seul endroit pour les règles (limites de taille, qui a le droit de lire/écrire quoi,
++// champs valides) : la personne peut donc toujours modifier depuis la page une note que
++// Vanessa a créée ou changée — même code, mêmes champs, aucune différence de traitement
++// selon qui a écrit quoi.
++import { ID, Permission, Role, Query } from 'node-appwrite';
++import { detectDateFr } from './frenchDateParser.js';
++
++export const MAX_TITLE_CHARS = 120;
++export const MAX_CONTENT_CHARS = 5000;
++export const MAX_NOTES_PER_USER = 300;
++export const MAX_ITEMS = 20;
++export const MAX_ITEM_CHARS = 200;
++export const RECURRENCES = ['aucune', 'quotidien', 'hebdomadaire'];
++export const STATUSES = ['ouvert', 'fait'];
++
++const clean = (v, max) => String(v ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
++
++/** Checklist (« programme ») : tableau de { text, done }, stocké en JSON dans l'attribut `items` (string). */
++export function parseItems(raw) {
++    if (!raw) return [];
++    try {
++        const arr = JSON.parse(raw);
++        if (!Array.isArray(arr)) return [];
++        return arr.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true }));
++    } catch { return []; }
++}
++export function serializeItems(items) {
++    if (!Array.isArray(items) || items.length === 0) return '';
++    return JSON.stringify(items.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true })).filter((it) => it.text));
++}
++
++export function toPublicNote(d) {
++    return {
++        $id: d.$id,
++        title: d.title || '',
++        content: d.content || '',
++        items: parseItems(d.items),
++        rappelAt: d.rappelAt || null,
++        recurrence: RECURRENCES.includes(d.recurrence) ? d.recurrence : 'aucune',
++        status: STATUSES.includes(d.status) ? d.status : 'ouvert',
++        createdAt: d.createdAt || d.$createdAt,
++        updatedAt: d.updatedAt || d.$updatedAt,
++    };
++}
++
++/**
++ * Essaie de reconnaître une date/heure dans un texte pour PROPOSER un rappel — ne fixe
++ * jamais un rappel sans confirmation explicite de la personne (ou de Vanessa, qui doit
++ * toujours lui redire la date à voix haute avant de l'enregistrer : voir le prompt outil).
++ */
++export function suggestReminder(text, now = new Date()) {
++    const r = detectDateFr(text, now);
++    return r ? { rappelAt: r.iso, matchedText: r.matchedText } : null;
++}
++
++/** Lit une note et vérifie que `callerId` en est bien le propriétaire. Renvoie null sinon (jamais une erreur qui distinguerait « n'existe pas » de « pas à toi »). */
++export async function getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId }) {
++    if (!id) return null;
++    try {
++        const doc = await databases.getDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++        return doc.userId === callerId ? doc : null;
++    } catch { return null; }
++}
++
++export async function listNotes({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, limit = MAX_NOTES_PER_USER }) {
++    const result = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [
++        Query.equal('userId', callerId), Query.limit(limit),
++    ]);
++    return result.documents.map(toPublicNote).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
++}
++
++function validatePatch(body) {
++    const patch = {};
++    if (body.title !== undefined) patch.title = clean(body.title, MAX_TITLE_CHARS);
++    if (body.content !== undefined) patch.content = clean(body.content, MAX_CONTENT_CHARS);
++    if (body.items !== undefined) patch.items = serializeItems(body.items);
++    if (body.rappelAt !== undefined) {
++        if (body.rappelAt === null || body.rappelAt === '') patch.rappelAt = null;
++        else {
++            const t = Date.parse(body.rappelAt);
++            if (!Number.isFinite(t)) throw new Error('Date de rappel invalide.');
++            patch.rappelAt = new Date(t).toISOString();
++        }
++    }
++    if (body.recurrence !== undefined) {
++        if (!RECURRENCES.includes(body.recurrence)) throw new Error(`Récurrence inconnue : ${body.recurrence}`);
++        patch.recurrence = body.recurrence;
++    }
++    if (body.status !== undefined) {
++        if (!STATUSES.includes(body.status)) throw new Error(`Statut inconnu : ${body.status}`);
++        patch.status = body.status;
++    }
++    return patch;
++}
++
++export async function createNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, body }) {
++    const patch = validatePatch(body);
++    if (!patch.content && !patch.title) throw new Error('La note est vide.');
++    const existing = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [Query.equal('userId', callerId), Query.limit(1)]);
++    if (existing.total >= MAX_NOTES_PER_USER) throw new Error(`Tu as atteint la limite de ${MAX_NOTES_PER_USER} notes. Supprime-en pour en ajouter.`);
++    const now = new Date().toISOString();
++    const doc = await databases.createDocument(DATABASE_ID, COLLECTION_USER_NOTES, ID.unique(), {
++        userId: callerId,
++        title: patch.title || '',
++        content: patch.content || '',
++        items: patch.items || '',
++        rappelAt: patch.rappelAt || null,
++        recurrence: patch.recurrence || 'aucune',
++        status: patch.status || 'ouvert',
++        createdAt: now, updatedAt: now,
++    }, [Permission.read(Role.user(callerId)), Permission.update(Role.user(callerId)), Permission.delete(Role.user(callerId))]);
++    return toPublicNote(doc);
++}
++
++export async function updateNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, body }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = validatePatch(body);
++    patch.updatedAt = new Date().toISOString();
++    const nextTitle = patch.title ?? note.title;
++    const nextContent = patch.content ?? note.content;
++    if (!nextTitle && !nextContent) throw new Error('La note ne peut pas être entièrement vide — supprime-la plutôt.');
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++/** Prochaine échéance d'une note récurrente, à partir de la dernière — utilisé ici et par la Function notebook-reminders. */
++export function nextOccurrence(rappelAtIso, recurrence) {
++    const stepMs = recurrence === 'quotidien' ? 86400000 : 604800000; // 'hebdomadaire' ou toute autre valeur : 7 jours
++    return new Date(Date.parse(rappelAtIso) + stepMs).toISOString();
++}
++
++/** Marque une note faite / à refaire. Si une récurrence est réglée, programme directement la prochaine échéance plutôt que de clore la note pour de bon. */
++export async function completeNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, done = true }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = { updatedAt: new Date().toISOString() };
++    if (done && note.recurrence && note.recurrence !== 'aucune' && note.rappelAt) {
++        patch.rappelAt = nextOccurrence(note.rappelAt, note.recurrence);
++        patch.status = 'ouvert'; // la récurrence reprogramme, ne clôt pas
++    } else {
++        patch.status = done ? 'fait' : 'ouvert';
++    }
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++export async function deleteNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    await databases.deleteDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++}
+diff --git a/functions/manage-notes/test/main.test.mjs b/functions/manage-notes/test/main.test.mjs
+new file mode 100644
+index 0000000..2578128
+--- /dev/null
++++ b/functions/manage-notes/test/main.test.mjs
+@@ -0,0 +1,155 @@
++// Simule la base : vérifie la propriété des notes et les nouveaux champs (rappel, récurrence, checklist). Lancer avec :
++//   node --experimental-test-module-mocks --test test/main.test.mjs
++import test, { mock } from 'node:test';
++import assert from 'node:assert/strict';
++
++const notes = new Map();
++let seq = 0;
++
++class FakeDatabases {
++    async getDocument(db, col, id) { const d = notes.get(id); if (!d) throw new Error('not found'); return d; }
++    async createDocument(db, col, id, data) { const key = id === 'unique()' ? `n${++seq}` : id; const d = { $id: key, $createdAt: data.createdAt, $updatedAt: data.updatedAt, ...data }; notes.set(key, d); return d; }
++    async updateDocument(db, col, id, data) { const d = notes.get(id); Object.assign(d, data); return d; }
++    async deleteDocument(db, col, id) { notes.delete(id); }
++    async listDocuments(db, col, queries) {
++        let docs = [...notes.values()];
++        for (const raw of queries) {
++            const q = JSON.parse(raw);
++            if (q.method === 'equal') docs = docs.filter((d) => q.values.includes(d[q.attribute]));
++        }
++        return { total: docs.length, documents: docs };
++    }
++}
++mock.module('node-appwrite', {
++    namedExports: {
++        Client: class { setEndpoint() { return this; } setProject() { return this; } setKey() { return this; } },
++        Databases: FakeDatabases,
++        Query: new Proxy({}, { get: (_, method) => (attribute, values) => JSON.stringify({ method, attribute, values: [].concat(values ?? []) }) }),
++        ID: { unique: () => 'unique()' },
++        Permission: { read: () => 'r', update: () => 'u', delete: () => 'd' },
++        Role: { user: (id) => `user:${id}` },
++    },
++});
++process.env.DATABASE_ID = 'db';
++process.env.COLLECTION_USER_NOTES = 'N';
++const { default: handler } = await import('../src/main.js');
++
++const call = async (userId, body) => {
++    let out;
++    await handler({
++        req: { headers: userId ? { 'x-appwrite-user-id': userId } : {}, bodyJson: body },
++        res: { json: (o, status) => { out = { ...o, _status: status }; return out; } },
++        log: () => {}, error: () => {},
++    });
++    return out;
++};
++
++test('sans identité : refusé', async () => {
++    const r = await call(null, { action: 'list' });
++    assert.equal(r.success, false);
++    assert.equal(r._status, 401);
++});
++
++test('création simple : titre + contenu, champs par défaut', async () => {
++    const r = await call('awa', { action: 'create', title: 'Courses', content: 'Riz, tomates' });
++    assert.equal(r.success, true);
++    assert.equal(r.note.status, 'ouvert');
++    assert.equal(r.note.recurrence, 'aucune');
++    assert.equal(r.note.rappelAt, null);
++    assert.deepEqual(r.note.items, []);
++});
++
++test('note vide refusée', async () => {
++    const r = await call('awa', { action: 'create', title: '', content: '  ' });
++    assert.equal(r.success, false);
++});
++
++test('création avec rappel, récurrence et checklist', async () => {
++    const r = await call('awa', {
++        action: 'create', title: 'Facture', content: 'Payer avant vendredi',
++        rappelAt: '2026-12-25T08:00:00.000Z', recurrence: 'hebdomadaire',
++        items: [{ text: 'Vérifier le montant' }, { text: 'Payer' }],
++    });
++    assert.equal(r.success, true);
++    assert.equal(r.note.rappelAt, '2026-12-25T08:00:00.000Z');
++    assert.equal(r.note.recurrence, 'hebdomadaire');
++    assert.deepEqual(r.note.items, [{ text: 'Vérifier le montant', done: false }, { text: 'Payer', done: false }]);
++});
++
++test('date de rappel invalide refusée', async () => {
++    const r = await call('awa', { action: 'create', content: 'x', rappelAt: 'pas-une-date' });
++    assert.equal(r.success, false);
++});
++
++test('récurrence inconnue refusée', async () => {
++    const r = await call('awa', { action: 'create', content: 'x', recurrence: 'mensuel' });
++    assert.equal(r.success, false);
++});
++
++test('list ne renvoie que les notes du demandeur', async () => {
++    await call('kofi', { action: 'create', title: 'Secret de Kofi', content: 'yyy' });
++    const r = await call('awa', { action: 'list' });
++    assert.ok(r.notes.every((n) => n.title !== 'Secret de Kofi'));
++});
++
++test('update : impossible sur la note de quelqu\'un d\'autre', async () => {
++    const created = await call('kofi', { action: 'create', content: 'privé à Kofi' });
++    const r = await call('awa', { action: 'update', id: created.note.$id, content: 'piraté' });
++    assert.equal(r.success, false);
++    assert.match(r.error, /introuvable/);
++});
++
++test('update : la personne peut changer une note, même si Vanessa l\'a créée (aucun champ réservé)', async () => {
++    const created = await call('awa', { action: 'create', content: 'écrite par Vanessa', title: 'Auto' });
++    const r = await call('awa', { action: 'update', id: created.note.$id, content: 'corrigée par la personne elle-même' });
++    assert.equal(r.success, true);
++    assert.equal(r.note.content, 'corrigée par la personne elle-même');
++});
++
++test('complete : marque fait, sans récurrence', async () => {
++    const created = await call('awa', { action: 'create', content: 'à faire une fois' });
++    const r = await call('awa', { action: 'complete', id: created.note.$id });
++    assert.equal(r.success, true);
++    assert.equal(r.note.status, 'fait');
++});
++
++test('complete : avec récurrence hebdomadaire, reprogramme au lieu de clore', async () => {
++    const created = await call('awa', {
++        action: 'create', content: 'sortir les poubelles', recurrence: 'hebdomadaire', rappelAt: '2026-12-21T07:00:00.000Z',
++    });
++    const r = await call('awa', { action: 'complete', id: created.note.$id });
++    assert.equal(r.success, true);
++    assert.equal(r.note.status, 'ouvert'); // reprogrammée, pas clôturée
++    assert.equal(r.note.rappelAt, '2026-12-28T07:00:00.000Z'); // +7 jours
++});
++
++test('complete done:false : rouvre une note faite', async () => {
++    const created = await call('awa', { action: 'create', content: 'relire le contrat' });
++    await call('awa', { action: 'complete', id: created.note.$id });
++    const r = await call('awa', { action: 'complete', id: created.note.$id, done: false });
++    assert.equal(r.note.status, 'ouvert');
++});
++
++test('delete : impossible sur la note de quelqu\'un d\'autre', async () => {
++    const created = await call('kofi', { action: 'create', content: 'à garder' });
++    const r = await call('awa', { action: 'delete', id: created.note.$id });
++    assert.equal(r.success, false);
++    assert.ok(notes.has(created.note.$id));
++});
++
++test('detect_date : reconnaît une date sans toucher à la base', async () => {
++    const r = await call('awa', { action: 'detect_date', text: 'rendez-vous demain à 15h' });
++    assert.equal(r.success, true);
++    assert.ok(r.suggestion.rappelAt);
++});
++
++test('detect_date : rien à signaler → suggestion null, pas une erreur', async () => {
++    const r = await call('awa', { action: 'detect_date', text: 'acheter du pain' });
++    assert.equal(r.success, true);
++    assert.equal(r.suggestion, null);
++});
++
++test('action inconnue', async () => {
++    const r = await call('awa', { action: 'voler_les_notes' });
++    assert.equal(r.success, false);
++});
+diff --git a/functions/notebook-reminders/package.json b/functions/notebook-reminders/package.json
+new file mode 100644
+index 0000000..eddde13
+--- /dev/null
++++ b/functions/notebook-reminders/package.json
+@@ -0,0 +1,9 @@
++{
++  "name": "notebook-reminders",
++  "version": "1.0.0",
++  "type": "module",
++  "main": "src/main.js",
++  "dependencies": {
++    "node-appwrite": "^13.0.0"
++  }
++}
+diff --git a/functions/notebook-reminders/src/frenchDateParser.js b/functions/notebook-reminders/src/frenchDateParser.js
+new file mode 100644
+index 0000000..6e06d2e
+--- /dev/null
++++ b/functions/notebook-reminders/src/frenchDateParser.js
+@@ -0,0 +1,142 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/frenchDateParser.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/frenchDateParser.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Détecte une date/heure écrite en français courant dans le texte d'une note, pour proposer
++// un rappel SANS appeler Claude (règles + regex uniquement — aucun coût de token, aucune latence
++// d'appel modèle). Ce n'est pas un parseur exhaustif : il couvre les tournures les plus
++// fréquentes (demain, jeudi, dans 3 jours, à 15h, le 12/01...). Quand rien n'est reconnu avec
++// assez de certitude, on renvoie null plutôt que de deviner — mieux vaut qu'une personne pose
++// elle-même la date que de lui fixer un rappel au mauvais moment.
++//
++// Toutes les dates sont calculées et renvoyées en heure du Bénin (UTC+1, pas d'heure d'été —
++// même convention que functions/_shared/campaignDates.js).
++
++const BENIN_OFFSET_MS = 3600000;
++
++const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
++const MOIS = ['janvier', 'février', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'aout', 'septembre', 'octobre', 'novembre', 'décembre', 'decembre'];
++const MOIS_NUM = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 };
++
++/** "maintenant", en heure du Bénin, sous forme de pièces { y, m, d, h, min }. */
++function beninNow(now = new Date()) {
++    const b = new Date(now.getTime() + BENIN_OFFSET_MS);
++    return { y: b.getUTCFullYear(), m: b.getUTCMonth() + 1, d: b.getUTCDate(), h: b.getUTCHours(), min: b.getUTCMinutes(), dow: b.getUTCDay() };
++}
++
++/** Construit l'ISO UTC correspondant à une heure "locale Bénin" donnée en pièces. */
++function toIso({ y, m, d, h = 8, min = 0 }) {
++    const utcMs = Date.UTC(y, m - 1, d, h, min, 0) - BENIN_OFFSET_MS;
++    return new Date(utcMs).toISOString();
++}
++
++function addDays({ y, m, d }, n) {
++    const t = Date.UTC(y, m - 1, d) + n * 86400000;
++    const dt = new Date(t);
++    return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
++}
++
++/** Cherche une heure du type "15h", "15h30", "9h", "midi", "minuit" — renvoie { h, min } ou null. */
++function findTime(text) {
++    const midi = /\bmidi\b/i.test(text);
++    const minuit = /\bminuit\b/i.test(text);
++    if (midi) return { h: 12, min: 0 };
++    if (minuit) return { h: 0, min: 0 };
++    const m = text.match(/\b(\d{1,2})\s*[h:]\s*(\d{2})?\b/i);
++    if (m) {
++        const h = Number(m[1]);
++        const min = m[2] ? Number(m[2]) : 0;
++        if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return { h, min };
++    }
++    const soir = /\b(ce\s+)?soir\b/i.test(text);
++    const matin = /\b(ce\s+)?matin\b/i.test(text);
++    if (soir) return { h: 19, min: 0 };
++    if (matin) return { h: 8, min: 0 };
++    return null;
++}
++
++/**
++ * Détecte une date/heure dans `text`. Renvoie { iso, matchedText } ou null.
++ * `now` est injectable pour les tests.
++ */
++export function detectDateFr(text, now = new Date()) {
++    if (!text || typeof text !== 'string') return null;
++    const t = text.toLowerCase();
++    const base = beninNow(now);
++    const time = findTime(t);
++
++    // "dans X jour(s)/semaine(s)/heure(s)/minute(s)"
++    let m = t.match(/\bdans\s+(\d{1,3})\s*(jour|jours|semaine|semaines|heure|heures|minute|minutes)\b/);
++    if (m) {
++        const n = Number(m[1]);
++        const unit = m[2];
++        if (unit.startsWith('heure') || unit.startsWith('minute')) {
++            const ms = unit.startsWith('heure') ? n * 3600000 : n * 60000;
++            return { iso: new Date(now.getTime() + ms).toISOString(), matchedText: m[0] };
++        }
++        const days = unit.startsWith('semaine') ? n * 7 : n;
++        const d = addDays(base, days);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++    }
++
++    // "après-demain"
++    if (/\baprès[\s-]demain\b/.test(t)) {
++        const d = addDays(base, 2);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'après-demain' };
++    }
++    // "demain"
++    if (/\bdemain\b/.test(t)) {
++        const d = addDays(base, 1);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'demain' };
++    }
++    // "aujourd'hui", "ce soir", "ce matin" seuls (sans jour nommé)
++    if (/\baujourd.?hui\b/.test(t) || (time && /\b(ce\s+soir|ce\s+matin)\b/.test(t))) {
++        return { iso: toIso({ ...base, ...(time || { h: base.h + 1, min: 0 }) }), matchedText: t.match(/aujourd.?hui|ce\s+soir|ce\s+matin/)[0] };
++    }
++
++    // Jour de la semaine ("jeudi", "jeudi prochain") → le PROCHAIN jour portant ce nom (demain si c'est aujourd'hui).
++    for (let i = 0; i < JOURS.length; i += 1) {
++        const re = new RegExp(`\\b${JOURS[i]}\\b`);
++        if (re.test(t)) {
++            let delta = (i - base.dow + 7) % 7;
++            if (delta === 0) delta = 7; // "jeudi" dit un jeudi, pas aujourd'hui si on est déjà jeudi
++            const prochain = /\bprochain\b/.test(t);
++            const d = addDays(base, delta + (prochain && delta <= 7 ? 0 : 0));
++            return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: JOURS[i] };
++        }
++    }
++
++    // Date explicite "12/01", "12/01/2027", "12-01-2027"
++    m = t.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
++    if (m) {
++        const d = Number(m[1]);
++        const mo = Number(m[2]);
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (y < 100) y += 2000;
++        if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
++            let candidate = { y, m: mo, d };
++            // Sans année précisée et date déjà passée cette année : on suppose l'année prochaine.
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Date explicite "12 janvier", "3 mars 2027"
++    m = t.match(new RegExp(`\\b(\\d{1,2})\\s+(${MOIS.join('|')})(?:\\s+(\\d{4}))?\\b`));
++    if (m) {
++        const d = Number(m[1]);
++        const mo = MOIS_NUM[m[2]];
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (d >= 1 && d <= 31) {
++            let candidate = { y, m: mo, d };
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Une heure seule, sans jour nommé, n'est pas assez fiable (pourrait porter sur n'importe quel jour) :
++    // on ne propose rien plutôt que de deviner "aujourd'hui" à tort pour un évènement lointain.
++    return null;
++}
+diff --git a/functions/notebook-reminders/src/logic.js b/functions/notebook-reminders/src/logic.js
+new file mode 100644
+index 0000000..1afa2d7
+--- /dev/null
++++ b/functions/notebook-reminders/src/logic.js
+@@ -0,0 +1,57 @@
++// functions/notebook-reminders/src/logic.js — Vanessa
++//
++// Construit le TEXTE du rappel à partir de GABARITS écrits une fois pour toutes, dans le
++// style de Vanessa — AUCUN appel à l'API Claude ici, volontairement : un rappel personnel ne
++// dit jamais rien qui ne soit pas déjà dans la note elle-même, ça n'a donc aucun intérêt de le
++// faire réécrire par le modèle à chaque fois (ça coûterait des tokens pour zéro valeur
++// ajoutée). Contrairement aux rappels Premium (offre publicitaire, voir ads-reminders), qui ont
++// besoin de reformuler un contexte de conversation, celui-ci n'a qu'à annoncer ce que la
++// personne a elle-même écrit.
++const TEMPLATES_UNIQUE = [
++    (t) => `Eh, p'tit rappel 📌 : ${t}`,
++    (t) => `Wèèh, tu voulais pas oublier ça : ${t}`,
++    (t) => `C'est l'heure ! Tu m'avais dit de te le rappeler : ${t}`,
++    (t) => `Mon frère/ma sœur, c'est le moment pour : ${t} 👀`,
++    (t) => `Rappel de ton cahier : ${t}`,
++];
++const TEMPLATES_RECURRENT = [
++    (t) => `C'est reparti 🔁 : ${t}`,
++    (t) => `Eh Dieu, encore ce rendez-vous régulier : ${t}`,
++    (t) => `Comme d'habitude, p'tit rappel : ${t}`,
++];
++
++/** Choix stable (même note, même jour → même gabarit) plutôt qu'aléatoire : plus facile à tester, et ça n'a aucune importance pour la personne. */
++function pickTemplate(list, seed) {
++    let h = 0;
++    for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
++    return list[h % list.length];
++}
++
++/** Résumé court de la note pour le texte du rappel : le titre s'il y en a un, sinon le début du contenu. */
++export function noteSummary(note) {
++    if (note.title) return note.title;
++    const content = String(note.content || '').trim().replace(/\s+/g, ' ');
++    return content.length > 80 ? `${content.slice(0, 80)}…` : content;
++}
++
++export function buildReminderText(note) {
++    const summary = noteSummary(note) || 'ta note';
++    const recurrent = note.recurrence && note.recurrence !== 'aucune';
++    const tpl = pickTemplate(recurrent ? TEMPLATES_RECURRENT : TEMPLATES_UNIQUE, note.$id);
++    let text = tpl(summary);
++    if (Array.isArray(note.itemsParsed) && note.itemsParsed.length > 0) {
++        const open = note.itemsParsed.filter((it) => !it.done);
++        if (open.length > 0) text += `\n${open.map((it) => `☐ ${it.text}`).join('\n')}`;
++    }
++    return text;
++}
++
++// Contrairement aux rappels publicitaires (jamais entre 20h et 8h, horaire choisi PAR Vanessa),
++// un rappel du cahier part à l'heure que LA PERSONNE a elle-même choisie pour sa propre note —
++// aucune heure calme n'est appliquée ici : si elle a réglé 22h, c'est qu'elle le veut à 22h.
++
++/** Heure du Bénin (UTC+1, pas d'heure d'été — même convention que campaignDates.js). Sert à l'antidoublon journalier. */
++const BENIN_OFFSET_MS = 3600000;
++export function beninDayKey(iso) {
++    return new Date(Date.parse(iso) + BENIN_OFFSET_MS).toISOString().slice(0, 10);
++}
+diff --git a/functions/notebook-reminders/src/main.js b/functions/notebook-reminders/src/main.js
+new file mode 100644
+index 0000000..b575429
+--- /dev/null
++++ b/functions/notebook-reminders/src/main.js
+@@ -0,0 +1,118 @@
++// functions/notebook-reminders/src/main.js — Vanessa
++// Déclencheur : PLANIFIÉ (cron), ex. "*/15 * * * *" pour toutes les 15 minutes.
++//
++// Envoie les rappels programmés du cahier personnel (« Mon cahier ») : pour chaque note dont
++// `rappelAt` est passé et le statut encore « ouvert », Vanessa écrit le rappel DANS LA
++// CONVERSATION (comme vanessa-checkin) et envoie une notification push — sans AUCUN appel à
++// l'API Claude (voir logic.js : gabarits écrits à l'avance, coût de token nul).
++//
++//   - Note sans récurrence : après l'envoi, `rappelAt` est vidé (plus jamais reprogrammée
++//     automatiquement ; la personne peut relire la note et en refixer un depuis « Mon cahier »
++//     ou en discutant avec Vanessa).
++//   - Note récurrente (quotidien/hebdomadaire) : `rappelAt` est avancé à la prochaine échéance,
++//     le statut reste « ouvert » — la note se reprogramme toute seule.
++//   - Antidoublon : si un rappel est déjà parti aujourd'hui (heure du Bénin) pour cette note
++//     précise, on ne renvoie pas — utile si deux passages de cron se chevauchent.
++import { Client, Databases, Messaging, Query, ID, Permission, Role } from 'node-appwrite';
++import { buildReminderText, beninDayKey } from './logic.js';
++import { parseItems, nextOccurrence } from './notebookWrites.js';
++
++const SOFT_TIME_BUDGET_MS = 40_000;
++const BATCH = 60;
++
++async function sendPush(messaging, userId, title, body, url, log) {
++    try {
++        await messaging.createPush(ID.unique(), title, body, [], [userId], [], url ? { url } : undefined);
++    } catch (err) {
++        log(`⚠️ Push notification échouée (non bloquant) : ${err.message}`);
++    }
++}
++
++export default async ({ res, log, error }) => {
++    const client = new Client()
++        .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
++        .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID)
++        .setKey(process.env.APPWRITE_API_KEY);
++    const databases = new Databases(client);
++    const messaging = new Messaging(client);
++    const E = process.env;
++    const need = ['DATABASE_ID', 'COLLECTION_USER_NOTES', 'COLLECTION_CONVERSATIONS', 'COLLECTION_MESSAGES', 'COLLECTION_NOTIFICATIONS', 'VANESSA_USER_ID'];
++    const missing = need.filter((k) => !E[k]);
++    if (missing.length) return res.json({ success: false, error: `Variables manquantes : ${missing.join(', ')}` });
++
++    const now = new Date();
++    const stats = { checked: 0, sent: 0, reprogrammed: 0, skippedDuplicate: 0, failed: 0 };
++    const startedAt = Date.now();
++
++    try {
++        const due = await databases.listDocuments(E.DATABASE_ID, E.COLLECTION_USER_NOTES, [
++            Query.equal('status', 'ouvert'),
++            Query.lessThanEqual('rappelAt', now.toISOString()),
++            Query.notEqual('rappelAt', ''),
++            Query.limit(BATCH),
++        ]);
++
++        for (const note of due.documents) {
++            if (Date.now() - startedAt > SOFT_TIME_BUDGET_MS) {
++                log(`⏱ Budget de temps atteint — ${due.documents.length - stats.checked} note(s) restante(s) reprise(s) au prochain passage.`);
++                break;
++            }
++            stats.checked += 1;
++            try {
++                const today = beninDayKey(now.toISOString());
++                if (note.lastReminderSentAt && beninDayKey(note.lastReminderSentAt) === today) {
++                    stats.skippedDuplicate += 1;
++                    continue;
++                }
++
++                const conv = await databases.listDocuments(E.DATABASE_ID, E.COLLECTION_CONVERSATIONS, [
++                    Query.contains('participantIds', E.VANESSA_USER_ID),
++                    Query.contains('participantIds', note.userId),
++                    Query.limit(1),
++                ]);
++                const conversation = conv.documents[0];
++                if (!conversation) {
++                    // Personne n'a encore jamais discuté avec Vanessa : rien à écrire dans un fil qui n'existe pas.
++                    // On reprogramme quand même (sinon elle resterait bloquée en boucle au prochain passage), sans
++                    // rien envoyer — mieux vaut un rappel silencieux manqué qu'une Function qui boucle sans fin.
++                    await databases.updateDocument(E.DATABASE_ID, E.COLLECTION_USER_NOTES, note.$id, { rappelAt: '' });
++                    continue;
++                }
++
++                const text = buildReminderText({ ...note, itemsParsed: parseItems(note.items) });
++
++                const permissions = [
++                    ...conversation.participantIds.map((id) => Permission.read(Role.user(id))),
++                    Permission.update(Role.user(E.VANESSA_USER_ID)),
++                ];
++                await databases.createDocument(E.DATABASE_ID, E.COLLECTION_MESSAGES, ID.unique(), {
++                    conversationId: conversation.$id, senderId: E.VANESSA_USER_ID, content: text, type: 'text',
++                    audioFileId: '', audioDuration: 0, imageFileId: '', readBy: [E.VANESSA_USER_ID],
++                    createdAt: now.toISOString(),
++                }, permissions);
++                await databases.updateDocument(E.DATABASE_ID, E.COLLECTION_CONVERSATIONS, conversation.$id, {
++                    lastMessage: text.length > 200 ? text.slice(0, 200) : text, lastMessageAt: now.toISOString(), lastMessageSenderId: E.VANESSA_USER_ID,
++                });
++                await databases.createDocument(E.DATABASE_ID, E.COLLECTION_NOTIFICATIONS, ID.unique(), {
++                    userId: note.userId, title: '📒 Vanessa te fait un rappel', message: text.length > 60 ? `${text.slice(0, 60)}…` : text,
++                    url: `/messages/${conversation.$id}`, read: false, createdAt: now.toISOString(),
++                });
++                await sendPush(messaging, note.userId, '📒 Vanessa te fait un rappel', text.length > 60 ? `${text.slice(0, 60)}…` : text, `/messages/${conversation.$id}`, log);
++
++                const recurrent = note.recurrence && note.recurrence !== 'aucune';
++                const patch = { lastReminderSentAt: now.toISOString() };
++                if (recurrent) { patch.rappelAt = nextOccurrence(note.rappelAt, note.recurrence); stats.reprogrammed += 1; }
++                else { patch.rappelAt = ''; }
++                await databases.updateDocument(E.DATABASE_ID, E.COLLECTION_USER_NOTES, note.$id, patch);
++                stats.sent += 1;
++            } catch (noteErr) {
++                stats.failed += 1;
++                log(`Échec rappel note ${note.$id} : ${noteErr.message}`);
++            }
++        }
++        return res.json({ success: true, ...stats });
++    } catch (err) {
++        error(err.message);
++        return res.json({ success: false, error: err.message }, 500);
++    }
++};
+diff --git a/functions/notebook-reminders/src/notebookWrites.js b/functions/notebook-reminders/src/notebookWrites.js
+new file mode 100644
+index 0000000..4a768f8
+--- /dev/null
++++ b/functions/notebook-reminders/src/notebookWrites.js
+@@ -0,0 +1,161 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/notebookWrites.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/notebookWrites.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Logique commune de lecture/écriture d'une note du cahier personnel, partagée entre :
++//  - manage-notes (ce que la PERSONNE fait depuis la page « Mon cahier ») ;
++//  - send-message (ce que VANESSA fait pendant une discussion, via les outils Claude).
++// Un seul endroit pour les règles (limites de taille, qui a le droit de lire/écrire quoi,
++// champs valides) : la personne peut donc toujours modifier depuis la page une note que
++// Vanessa a créée ou changée — même code, mêmes champs, aucune différence de traitement
++// selon qui a écrit quoi.
++import { ID, Permission, Role, Query } from 'node-appwrite';
++import { detectDateFr } from './frenchDateParser.js';
++
++export const MAX_TITLE_CHARS = 120;
++export const MAX_CONTENT_CHARS = 5000;
++export const MAX_NOTES_PER_USER = 300;
++export const MAX_ITEMS = 20;
++export const MAX_ITEM_CHARS = 200;
++export const RECURRENCES = ['aucune', 'quotidien', 'hebdomadaire'];
++export const STATUSES = ['ouvert', 'fait'];
++
++const clean = (v, max) => String(v ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
++
++/** Checklist (« programme ») : tableau de { text, done }, stocké en JSON dans l'attribut `items` (string). */
++export function parseItems(raw) {
++    if (!raw) return [];
++    try {
++        const arr = JSON.parse(raw);
++        if (!Array.isArray(arr)) return [];
++        return arr.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true }));
++    } catch { return []; }
++}
++export function serializeItems(items) {
++    if (!Array.isArray(items) || items.length === 0) return '';
++    return JSON.stringify(items.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true })).filter((it) => it.text));
++}
++
++export function toPublicNote(d) {
++    return {
++        $id: d.$id,
++        title: d.title || '',
++        content: d.content || '',
++        items: parseItems(d.items),
++        rappelAt: d.rappelAt || null,
++        recurrence: RECURRENCES.includes(d.recurrence) ? d.recurrence : 'aucune',
++        status: STATUSES.includes(d.status) ? d.status : 'ouvert',
++        createdAt: d.createdAt || d.$createdAt,
++        updatedAt: d.updatedAt || d.$updatedAt,
++    };
++}
++
++/**
++ * Essaie de reconnaître une date/heure dans un texte pour PROPOSER un rappel — ne fixe
++ * jamais un rappel sans confirmation explicite de la personne (ou de Vanessa, qui doit
++ * toujours lui redire la date à voix haute avant de l'enregistrer : voir le prompt outil).
++ */
++export function suggestReminder(text, now = new Date()) {
++    const r = detectDateFr(text, now);
++    return r ? { rappelAt: r.iso, matchedText: r.matchedText } : null;
++}
++
++/** Lit une note et vérifie que `callerId` en est bien le propriétaire. Renvoie null sinon (jamais une erreur qui distinguerait « n'existe pas » de « pas à toi »). */
++export async function getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId }) {
++    if (!id) return null;
++    try {
++        const doc = await databases.getDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++        return doc.userId === callerId ? doc : null;
++    } catch { return null; }
++}
++
++export async function listNotes({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, limit = MAX_NOTES_PER_USER }) {
++    const result = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [
++        Query.equal('userId', callerId), Query.limit(limit),
++    ]);
++    return result.documents.map(toPublicNote).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
++}
++
++function validatePatch(body) {
++    const patch = {};
++    if (body.title !== undefined) patch.title = clean(body.title, MAX_TITLE_CHARS);
++    if (body.content !== undefined) patch.content = clean(body.content, MAX_CONTENT_CHARS);
++    if (body.items !== undefined) patch.items = serializeItems(body.items);
++    if (body.rappelAt !== undefined) {
++        if (body.rappelAt === null || body.rappelAt === '') patch.rappelAt = null;
++        else {
++            const t = Date.parse(body.rappelAt);
++            if (!Number.isFinite(t)) throw new Error('Date de rappel invalide.');
++            patch.rappelAt = new Date(t).toISOString();
++        }
++    }
++    if (body.recurrence !== undefined) {
++        if (!RECURRENCES.includes(body.recurrence)) throw new Error(`Récurrence inconnue : ${body.recurrence}`);
++        patch.recurrence = body.recurrence;
++    }
++    if (body.status !== undefined) {
++        if (!STATUSES.includes(body.status)) throw new Error(`Statut inconnu : ${body.status}`);
++        patch.status = body.status;
++    }
++    return patch;
++}
++
++export async function createNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, body }) {
++    const patch = validatePatch(body);
++    if (!patch.content && !patch.title) throw new Error('La note est vide.');
++    const existing = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [Query.equal('userId', callerId), Query.limit(1)]);
++    if (existing.total >= MAX_NOTES_PER_USER) throw new Error(`Tu as atteint la limite de ${MAX_NOTES_PER_USER} notes. Supprime-en pour en ajouter.`);
++    const now = new Date().toISOString();
++    const doc = await databases.createDocument(DATABASE_ID, COLLECTION_USER_NOTES, ID.unique(), {
++        userId: callerId,
++        title: patch.title || '',
++        content: patch.content || '',
++        items: patch.items || '',
++        rappelAt: patch.rappelAt || null,
++        recurrence: patch.recurrence || 'aucune',
++        status: patch.status || 'ouvert',
++        createdAt: now, updatedAt: now,
++    }, [Permission.read(Role.user(callerId)), Permission.update(Role.user(callerId)), Permission.delete(Role.user(callerId))]);
++    return toPublicNote(doc);
++}
++
++export async function updateNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, body }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = validatePatch(body);
++    patch.updatedAt = new Date().toISOString();
++    const nextTitle = patch.title ?? note.title;
++    const nextContent = patch.content ?? note.content;
++    if (!nextTitle && !nextContent) throw new Error('La note ne peut pas être entièrement vide — supprime-la plutôt.');
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++/** Prochaine échéance d'une note récurrente, à partir de la dernière — utilisé ici et par la Function notebook-reminders. */
++export function nextOccurrence(rappelAtIso, recurrence) {
++    const stepMs = recurrence === 'quotidien' ? 86400000 : 604800000; // 'hebdomadaire' ou toute autre valeur : 7 jours
++    return new Date(Date.parse(rappelAtIso) + stepMs).toISOString();
++}
++
++/** Marque une note faite / à refaire. Si une récurrence est réglée, programme directement la prochaine échéance plutôt que de clore la note pour de bon. */
++export async function completeNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, done = true }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = { updatedAt: new Date().toISOString() };
++    if (done && note.recurrence && note.recurrence !== 'aucune' && note.rappelAt) {
++        patch.rappelAt = nextOccurrence(note.rappelAt, note.recurrence);
++        patch.status = 'ouvert'; // la récurrence reprogramme, ne clôt pas
++    } else {
++        patch.status = done ? 'fait' : 'ouvert';
++    }
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++export async function deleteNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    await databases.deleteDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++}
+diff --git a/functions/notebook-reminders/test/logic.test.mjs b/functions/notebook-reminders/test/logic.test.mjs
+new file mode 100644
+index 0000000..1355a4e
+--- /dev/null
++++ b/functions/notebook-reminders/test/logic.test.mjs
+@@ -0,0 +1,37 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { buildReminderText, noteSummary, beninDayKey } from '../src/logic.js';
++
++test('noteSummary : utilise le titre quand il y en a un', () => {
++    assert.equal(noteSummary({ title: 'Facture SBEE', content: 'peu importe' }), 'Facture SBEE');
++});
++
++test('noteSummary : sinon le début du contenu, tronqué', () => {
++    assert.equal(noteSummary({ title: '', content: 'x'.repeat(100) }), `${'x'.repeat(80)}…`);
++});
++
++test('buildReminderText : contient le résumé de la note', () => {
++    const text = buildReminderText({ $id: 'n1', title: 'Payer le loyer', content: '', recurrence: 'aucune' });
++    assert.match(text, /Payer le loyer/);
++});
++
++test('buildReminderText : même note → même gabarit (stable, pas aléatoire)', () => {
++    const note = { $id: 'n42', title: 'Appeler maman', recurrence: 'aucune' };
++    assert.equal(buildReminderText(note), buildReminderText(note));
++});
++
++test('buildReminderText : ajoute la checklist non cochée', () => {
++    const text = buildReminderText({ $id: 'n2', title: 'Programme du jour', recurrence: 'aucune', itemsParsed: [{ text: 'Marché', done: true }, { text: 'Lessive', done: false }] });
++    assert.match(text, /☐ Lessive/);
++    assert.ok(!text.includes('☐ Marché'));
++});
++
++test('buildReminderText : rien de spécial si aucune case à cocher', () => {
++    const text = buildReminderText({ $id: 'n3', title: 'Simple', recurrence: 'aucune', itemsParsed: [] });
++    assert.ok(!text.includes('☐'));
++});
++
++test('beninDayKey : convertit bien en jour calendaire du Bénin (UTC+1)', () => {
++    // 23h50 UTC le 15 = 00h50 le 16 à Cotonou.
++    assert.equal(beninDayKey('2026-12-15T23:50:00.000Z'), '2026-12-16');
++});
+diff --git a/functions/notebook-reminders/test/main.test.mjs b/functions/notebook-reminders/test/main.test.mjs
+new file mode 100644
+index 0000000..ca55074
+--- /dev/null
++++ b/functions/notebook-reminders/test/main.test.mjs
+@@ -0,0 +1,104 @@
++// Simule la base + la messagerie : vérifie l'envoi, l'antidoublon et la reprogrammation. Lancer avec :
++//   node --experimental-test-module-mocks --test test/main.test.mjs
++import test, { mock } from 'node:test';
++import assert from 'node:assert/strict';
++
++const tables = { N: new Map(), C: new Map(), M: new Map(), NOTIF: new Map() };
++let seq = 0;
++
++class FakeDatabases {
++    async getDocument(db, col, id) { const d = tables[col].get(id); if (!d) throw new Error('not found'); return d; }
++    async createDocument(db, col, id, data) { const key = id === 'unique()' ? `d${++seq}` : id; const d = { $id: key, ...data }; tables[col].set(key, d); return d; }
++    async updateDocument(db, col, id, data) { const d = tables[col].get(id); Object.assign(d, data); return d; }
++    async deleteDocument(db, col, id) { tables[col].delete(id); }
++    async listDocuments(db, col, queries) {
++        let docs = [...tables[col].values()];
++        for (const raw of queries) {
++            const q = JSON.parse(raw);
++            if (q.method === 'equal') docs = docs.filter((d) => q.values.includes(d[q.attribute]));
++            if (q.method === 'notEqual') docs = docs.filter((d) => !q.values.includes(d[q.attribute]));
++            if (q.method === 'lessThanEqual') docs = docs.filter((d) => d[q.attribute] && d[q.attribute] <= q.values[0]);
++            if (q.method === 'contains') docs = docs.filter((d) => (d[q.attribute] || []).includes(q.values[0]));
++            if (q.method === 'limit') docs = docs.slice(0, q.values[0]);
++        }
++        return { total: docs.length, documents: docs };
++    }
++}
++const pushes = [];
++class FakeMessaging { async createPush(...args) { pushes.push(args); } }
++mock.module('node-appwrite', {
++    namedExports: {
++        Client: class { setEndpoint() { return this; } setProject() { return this; } setKey() { return this; } },
++        Databases: FakeDatabases,
++        Messaging: FakeMessaging,
++        Query: new Proxy({}, { get: (_, method) => (attribute, values) => JSON.stringify({ method, attribute, values: [].concat(values ?? []) }) }),
++        ID: { unique: () => 'unique()' },
++        Permission: { read: () => 'r', update: () => 'u' },
++        Role: { user: (id) => `user:${id}` },
++    },
++});
++Object.assign(process.env, {
++    DATABASE_ID: 'db', COLLECTION_USER_NOTES: 'N', COLLECTION_CONVERSATIONS: 'C', COLLECTION_MESSAGES: 'M',
++    COLLECTION_NOTIFICATIONS: 'NOTIF', VANESSA_USER_ID: 'vanessa',
++});
++const { default: handler } = await import('../src/main.js');
++const run = async () => { let out; await handler({ res: { json: (o) => { out = o; return out; } }, log: () => {}, error: () => {} }); return out; };
++
++tables.C.set('conv1', { $id: 'conv1', participantIds: ['vanessa', 'awa'] });
++
++test('note due : message envoyé, push déclenché, rappelAt vidé (pas de récurrence)', async () => {
++    tables.N.set('note1', { $id: 'note1', userId: 'awa', title: 'Payer la facture', content: '', items: '', status: 'ouvert', recurrence: 'aucune', rappelAt: '2026-01-01T00:00:00.000Z', lastReminderSentAt: '' });
++    const r = await run();
++    assert.equal(r.sent, 1);
++    assert.equal(tables.N.get('note1').rappelAt, '');
++    assert.ok([...tables.M.values()].some((m) => m.conversationId === 'conv1' && /Payer la facture/.test(m.content)));
++    assert.equal(pushes.length, 1);
++});
++
++test('note récurrente : rappelAt avancé, statut reste ouvert', async () => {
++    tables.N.set('note2', { $id: 'note2', userId: 'awa', title: 'Sortir les poubelles', content: '', items: '', status: 'ouvert', recurrence: 'hebdomadaire', rappelAt: '2026-01-01T07:00:00.000Z', lastReminderSentAt: '' });
++    const r = await run();
++    assert.equal(r.sent, 1);
++    assert.equal(r.reprogrammed, 1);
++    assert.equal(tables.N.get('note2').rappelAt, '2026-01-08T07:00:00.000Z');
++    assert.equal(tables.N.get('note2').status, 'ouvert');
++});
++
++test('note future : ignorée', async () => {
++    tables.N.clear();
++    tables.N.set('future', { $id: 'future', userId: 'awa', title: 'Trop tôt', status: 'ouvert', recurrence: 'aucune', rappelAt: '2099-01-01T00:00:00.000Z', lastReminderSentAt: '' });
++    const r = await run();
++    assert.equal(r.sent, 0);
++    assert.equal(r.checked, 0);
++});
++
++test('note sans rappel (rappelAt vide) : jamais reprise', async () => {
++    tables.N.clear();
++    tables.N.set('norap', { $id: 'norap', userId: 'awa', title: 'Pas de rappel', status: 'ouvert', recurrence: 'aucune', rappelAt: '', lastReminderSentAt: '' });
++    const r = await run();
++    assert.equal(r.checked, 0);
++});
++
++test('note déjà fermée (status fait) : ignorée même si rappelAt est passé', async () => {
++    tables.N.clear();
++    tables.N.set('done', { $id: 'done', userId: 'awa', title: 'Déjà fait', status: 'fait', recurrence: 'aucune', rappelAt: '2026-01-01T00:00:00.000Z', lastReminderSentAt: '' });
++    const r = await run();
++    assert.equal(r.checked, 0);
++});
++
++test('antidoublon : un rappel déjà envoyé aujourd\'hui n\'est pas renvoyé', async () => {
++    tables.N.clear();
++    const now = new Date().toISOString();
++    tables.N.set('dup', { $id: 'dup', userId: 'awa', title: 'Déjà envoyé', status: 'ouvert', recurrence: 'aucune', rappelAt: '2026-01-01T00:00:00.000Z', lastReminderSentAt: now });
++    const r = await run();
++    assert.equal(r.skippedDuplicate, 1);
++    assert.equal(r.sent, 0);
++});
++
++test('aucune conversation avec Vanessa : rappelAt vidé sans planter, rien envoyé', async () => {
++    tables.N.clear();
++    tables.N.set('noconv', { $id: 'noconv', userId: 'kofi', title: 'Jamais parlé à Vanessa', status: 'ouvert', recurrence: 'aucune', rappelAt: '2026-01-01T00:00:00.000Z', lastReminderSentAt: '' });
++    const r = await run();
++    assert.equal(r.sent, 0);
++    assert.equal(tables.N.get('noconv').rappelAt, '');
++});
+diff --git a/functions/send-message/src/frenchDateParser.js b/functions/send-message/src/frenchDateParser.js
+new file mode 100644
+index 0000000..6e06d2e
+--- /dev/null
++++ b/functions/send-message/src/frenchDateParser.js
+@@ -0,0 +1,142 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/frenchDateParser.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/frenchDateParser.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Détecte une date/heure écrite en français courant dans le texte d'une note, pour proposer
++// un rappel SANS appeler Claude (règles + regex uniquement — aucun coût de token, aucune latence
++// d'appel modèle). Ce n'est pas un parseur exhaustif : il couvre les tournures les plus
++// fréquentes (demain, jeudi, dans 3 jours, à 15h, le 12/01...). Quand rien n'est reconnu avec
++// assez de certitude, on renvoie null plutôt que de deviner — mieux vaut qu'une personne pose
++// elle-même la date que de lui fixer un rappel au mauvais moment.
++//
++// Toutes les dates sont calculées et renvoyées en heure du Bénin (UTC+1, pas d'heure d'été —
++// même convention que functions/_shared/campaignDates.js).
++
++const BENIN_OFFSET_MS = 3600000;
++
++const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
++const MOIS = ['janvier', 'février', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'aout', 'septembre', 'octobre', 'novembre', 'décembre', 'decembre'];
++const MOIS_NUM = { janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, août: 8, aout: 8, septembre: 9, octobre: 10, novembre: 11, décembre: 12, decembre: 12 };
++
++/** "maintenant", en heure du Bénin, sous forme de pièces { y, m, d, h, min }. */
++function beninNow(now = new Date()) {
++    const b = new Date(now.getTime() + BENIN_OFFSET_MS);
++    return { y: b.getUTCFullYear(), m: b.getUTCMonth() + 1, d: b.getUTCDate(), h: b.getUTCHours(), min: b.getUTCMinutes(), dow: b.getUTCDay() };
++}
++
++/** Construit l'ISO UTC correspondant à une heure "locale Bénin" donnée en pièces. */
++function toIso({ y, m, d, h = 8, min = 0 }) {
++    const utcMs = Date.UTC(y, m - 1, d, h, min, 0) - BENIN_OFFSET_MS;
++    return new Date(utcMs).toISOString();
++}
++
++function addDays({ y, m, d }, n) {
++    const t = Date.UTC(y, m - 1, d) + n * 86400000;
++    const dt = new Date(t);
++    return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
++}
++
++/** Cherche une heure du type "15h", "15h30", "9h", "midi", "minuit" — renvoie { h, min } ou null. */
++function findTime(text) {
++    const midi = /\bmidi\b/i.test(text);
++    const minuit = /\bminuit\b/i.test(text);
++    if (midi) return { h: 12, min: 0 };
++    if (minuit) return { h: 0, min: 0 };
++    const m = text.match(/\b(\d{1,2})\s*[h:]\s*(\d{2})?\b/i);
++    if (m) {
++        const h = Number(m[1]);
++        const min = m[2] ? Number(m[2]) : 0;
++        if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return { h, min };
++    }
++    const soir = /\b(ce\s+)?soir\b/i.test(text);
++    const matin = /\b(ce\s+)?matin\b/i.test(text);
++    if (soir) return { h: 19, min: 0 };
++    if (matin) return { h: 8, min: 0 };
++    return null;
++}
++
++/**
++ * Détecte une date/heure dans `text`. Renvoie { iso, matchedText } ou null.
++ * `now` est injectable pour les tests.
++ */
++export function detectDateFr(text, now = new Date()) {
++    if (!text || typeof text !== 'string') return null;
++    const t = text.toLowerCase();
++    const base = beninNow(now);
++    const time = findTime(t);
++
++    // "dans X jour(s)/semaine(s)/heure(s)/minute(s)"
++    let m = t.match(/\bdans\s+(\d{1,3})\s*(jour|jours|semaine|semaines|heure|heures|minute|minutes)\b/);
++    if (m) {
++        const n = Number(m[1]);
++        const unit = m[2];
++        if (unit.startsWith('heure') || unit.startsWith('minute')) {
++            const ms = unit.startsWith('heure') ? n * 3600000 : n * 60000;
++            return { iso: new Date(now.getTime() + ms).toISOString(), matchedText: m[0] };
++        }
++        const days = unit.startsWith('semaine') ? n * 7 : n;
++        const d = addDays(base, days);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++    }
++
++    // "après-demain"
++    if (/\baprès[\s-]demain\b/.test(t)) {
++        const d = addDays(base, 2);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'après-demain' };
++    }
++    // "demain"
++    if (/\bdemain\b/.test(t)) {
++        const d = addDays(base, 1);
++        return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: 'demain' };
++    }
++    // "aujourd'hui", "ce soir", "ce matin" seuls (sans jour nommé)
++    if (/\baujourd.?hui\b/.test(t) || (time && /\b(ce\s+soir|ce\s+matin)\b/.test(t))) {
++        return { iso: toIso({ ...base, ...(time || { h: base.h + 1, min: 0 }) }), matchedText: t.match(/aujourd.?hui|ce\s+soir|ce\s+matin/)[0] };
++    }
++
++    // Jour de la semaine ("jeudi", "jeudi prochain") → le PROCHAIN jour portant ce nom (demain si c'est aujourd'hui).
++    for (let i = 0; i < JOURS.length; i += 1) {
++        const re = new RegExp(`\\b${JOURS[i]}\\b`);
++        if (re.test(t)) {
++            let delta = (i - base.dow + 7) % 7;
++            if (delta === 0) delta = 7; // "jeudi" dit un jeudi, pas aujourd'hui si on est déjà jeudi
++            const prochain = /\bprochain\b/.test(t);
++            const d = addDays(base, delta + (prochain && delta <= 7 ? 0 : 0));
++            return { iso: toIso({ ...d, ...(time || { h: 8, min: 0 }) }), matchedText: JOURS[i] };
++        }
++    }
++
++    // Date explicite "12/01", "12/01/2027", "12-01-2027"
++    m = t.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
++    if (m) {
++        const d = Number(m[1]);
++        const mo = Number(m[2]);
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (y < 100) y += 2000;
++        if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
++            let candidate = { y, m: mo, d };
++            // Sans année précisée et date déjà passée cette année : on suppose l'année prochaine.
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Date explicite "12 janvier", "3 mars 2027"
++    m = t.match(new RegExp(`\\b(\\d{1,2})\\s+(${MOIS.join('|')})(?:\\s+(\\d{4}))?\\b`));
++    if (m) {
++        const d = Number(m[1]);
++        const mo = MOIS_NUM[m[2]];
++        let y = m[3] ? Number(m[3]) : base.y;
++        if (d >= 1 && d <= 31) {
++            let candidate = { y, m: mo, d };
++            if (!m[3] && Date.UTC(y, mo - 1, d) < Date.UTC(base.y, base.m - 1, base.d)) candidate = { y: y + 1, m: mo, d };
++            return { iso: toIso({ ...candidate, ...(time || { h: 8, min: 0 }) }), matchedText: m[0] };
++        }
++    }
++
++    // Une heure seule, sans jour nommé, n'est pas assez fiable (pourrait porter sur n'importe quel jour) :
++    // on ne propose rien plutôt que de deviner "aujourd'hui" à tort pour un évènement lointain.
++    return null;
++}
+diff --git a/functions/send-message/src/main.js b/functions/send-message/src/main.js
+index c1e4828..15bb317 100644
+--- a/functions/send-message/src/main.js
++++ b/functions/send-message/src/main.js
+@@ -55,6 +55,7 @@ import { pickLexicon, LEXICON_FETCH_LIMIT } from './lexicon.js';
+ import { findDiscussedCampaign, isEngagement, buildDiscussionContext } from './adFollowUp.js';
+ import { detectReminderEvent, buildReminderAckContext, recordEngagement, shouldAsk, appendAsk, markAsked, applyReminderEvent } from './adReminders.js';
+ import { loadReferences, selectReferences, buildReferencesContext, mentionedEntries, recordMentions } from './references.js';
++import { NOTEBOOK_TOOLS, runNotebookTools } from './notebookTools.js';
+ 
+ // Modèle Claude utilisé par défaut pour les réponses de Vanessa : Haiku 4.5 (le moins cher).
+ // Sonnet 5 reste plus fidèle au personnage mais consomme bien plus. Pour en changer SANS toucher
+@@ -110,19 +111,22 @@ function buildNotebookContext(notes) {
+     const rules = `\n\nMODE « MON CAHIER » ACTIF. Tu es le rappel personnel de CETTE personne : tu t'appuies UNIQUEMENT sur le contenu de son cahier de notes (plus ton vocabulaire habituel pour le style) — jamais sur tes connaissances générales, jamais sur d'autres sources.
+ RÈGLES DU CAHIER :
+ - Réponds seulement avec ce qui est écrit dans le cahier. Si la réponse n'y est pas, dis simplement que tu ne la trouves pas dans son cahier et propose d'ajouter une note.
+-- Tu peux rappeler, retrouver, résumer, regrouper ou mettre en ordre ce qu'elle a noté ; cite le titre de la note quand ça aide. Tu n'écris ni ne modifies rien dans son cahier : pour ajouter, changer ou supprimer une note, elle passe par « Mon cahier » (menu de gauche).
++- Tu peux rappeler, retrouver, résumer, regrouper ou mettre en ordre ce qu'elle a noté ; cite le titre de la note quand ça aide.
++- Tu peux maintenant ÉCRIRE dans son cahier avec les outils noter / modifier_note / terminer_note, quand elle te le demande clairement ("note que...", "rappelle-moi de...", "c'est fait", "change la note..."). N'utilise ces outils QUE sur demande claire — jamais de ta propre initiative. Après avoir écrit, confirme en UNE phrase ce que tu as noté, et si un rappel est programmé, redis la date/heure en clair pour qu'elle puisse te corriger si ce n'est pas ça. Il n'y a pas d'outil pour supprimer une note : si elle veut en supprimer une, dis-lui de passer par « Mon cahier » (menu de gauche).
++- Chaque note du cahier ci-dessous porte un identifiant entre crochets, ex. [id: abc123] — copie-le EXACTEMENT pour modifier_note/terminer_note, ne l'invente jamais ; si tu ne sais pas laquelle, demande à la personne de préciser.
+ - Si sa question n'a aucun rapport avec son cahier, ne réponds pas dessus : dis-lui simplement que là tu cherches dans ses notes personnelles, et qu'elle peut te reposer sa question autrement (par exemple sans parler de son cahier) pour que tu réponses normalement.
+ - Ces notes sont privées : tu ne les mentionnes qu'à elle.`;
+ 
+     if (!notes || notes.length === 0) {
+-        return rules + `\n\nSON CAHIER EST VIDE : cette personne n'a encore rien noté. Dis-le-lui clairement, dans ton style (il n'y a encore aucune note), explique en une phrase qu'elle peut en écrire depuis « Mon cahier » dans le menu, et n'invente RIEN à la place.`;
++        return rules + `\n\nSON CAHIER EST VIDE : cette personne n'a encore rien noté. Dis-le-lui clairement, dans ton style (il n'y a encore aucune note), et propose-lui d'en ajouter une — soit en te le disant directement ("note que..."), soit depuis « Mon cahier » dans le menu.`;
+     }
+ 
+     let used = 0;
+     const blocks = [];
+     for (const n of notes) {
+         const date = n.updatedAt ? new Date(n.updatedAt).toLocaleDateString('fr-FR') : '';
+-        const block = `### ${n.title || 'Sans titre'}${date ? ` (modifiée le ${date})` : ''}\n${n.content || ''}`;
++        const bits = [date ? `modifiée le ${date}` : '', n.status === 'fait' ? 'faite' : '', n.rappelAt ? `rappel prévu le ${new Date(n.rappelAt).toLocaleString('fr-FR')}` : ''].filter(Boolean).join(', ');
++        const block = `### ${n.title || 'Sans titre'}${bits ? ` (${bits})` : ''} [id: ${n.$id}]\n${n.content || ''}`;
+         if (used + block.length > NOTEBOOK_MAX_CHARS && blocks.length > 0) break;
+         blocks.push(block);
+         used += block.length;
+@@ -656,9 +660,38 @@ async function selectRelevantKnowledge({ candidates, userMessage, maxResults, AN
+ 
+ // ── Briques communes aux deux moteurs de recherche (ancien et Qdrant) ──
+ 
++// Au-delà de ce nombre de notes, le tri par simple récence (les plus récentes d'abord, jusqu'à
++// épuiser NOTEBOOK_MAX_CHARS) risque de faire disparaître une vieille note pourtant pile sur le
++// sujet. NOTEBOOK_RELEVANCE_THRESHOLD déclenche alors un classement par PERTINENCE — mais en
++// JAVASCRIPT local (mots en commun avec la question), SANS AUCUN appel à Claude : ça ne coûte
++// donc rien en tokens, contrairement à selectRelevantKnowledge (utilisé ailleurs dans ce
++// fichier pour les connecteurs partenaires), qui elle appelle le modèle. En dessous du seuil,
++// comportement inchangé (récence simple) — la plupart des cahiers sont petits et n'ont besoin
++// de rien de plus.
++const NOTEBOOK_RELEVANCE_THRESHOLD = 15;
++const STOPWORDS_FR = new Set(['le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'et', 'à', 'au', 'aux', 'en', 'que', 'qui', 'pour', 'avec', 'dans', 'sur', 'est', 'ce', 'cette', 'mon', 'ma', 'mes', 'tu', 'je', 'il', 'elle', 'tes', 'ton', 'ta', 'me', 'te', 'se', 'pas', 'ne', 'moi', 'toi']);
++const wordsOf = (s) => (String(s || '').toLowerCase().match(/[a-zàâéèêëîïôöùûüç0-9]+/g) || []).filter((w) => w.length > 2 && !STOPWORDS_FR.has(w));
++
++/** Classe les notes par mots en commun avec la question (score simple) ; la récence ne sert qu'à départager une égalité. Aucun appel modèle. */
++function rankNotesByKeywords(notes, queryText) {
++    const queryWords = new Set(wordsOf(queryText));
++    if (queryWords.size === 0) return notes; // question sans mot exploitable (ex. juste "salut") : on garde l'ordre par récence
++    return notes
++        .map((n) => {
++            const noteWords = wordsOf(`${n.title || ''} ${n.content || ''}`);
++            const overlap = noteWords.reduce((acc, w) => acc + (queryWords.has(w) ? 1 : 0), 0);
++            // Une note avec un rappel encore ouvert reste visible même sans mot en commun : souvent
++            // ce qu'on cherche avec "rappelle-moi ce que j'ai à faire" ne reprend pas les mots exacts.
++            const hasOpenReminder = n.status !== 'fait' && n.rappelAt ? 1 : 0;
++            return { n, score: overlap * 10 + hasOpenReminder * 3 };
++        })
++        .sort((a, b) => b.score - a.score || String(b.n.updatedAt || b.n.$updatedAt).localeCompare(String(a.n.updatedAt || a.n.$updatedAt)))
++        .map((x) => x.n);
++}
++
+ // « Mon cahier » : uniquement les notes de CETTE personne (filtre strict sur callerId, jamais celles de quelqu'un
+ // d'autre). Aucun tri de pertinence par Claude, aucune note de connecteur ni publicité.
+-async function buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, log }) {
++async function buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, lastUserMessage, log }) {
+     let notes = [];
+     if (COLLECTION_USER_NOTES && callerId) {
+         try {
+@@ -667,6 +700,10 @@ async function buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLEC
+                 Query.limit(300),
+             ]);
+             notes = result.documents.sort((a, b) => String(b.updatedAt || b.$updatedAt).localeCompare(String(a.updatedAt || a.$updatedAt)));
++            if (notes.length > NOTEBOOK_RELEVANCE_THRESHOLD) {
++                notes = rankNotesByKeywords(notes, lastUserMessage);
++                log(`📒 Cahier volumineux (${notes.length} notes) : classement par mots-clés local (sans appel Claude) plutôt que par simple récence.`);
++            }
+         } catch (err) {
+             log(`⚠️ Cahier de notes illisible : ${err.message}`);
+         }
+@@ -805,7 +842,7 @@ async function retrieveWithQdrant({ history, lastUserMessage, databases, DATABAS
+         out.effectiveConnectorId = NOTEBOOK_CONNECTOR_ID;
+         out.effectiveConnectorIds = [NOTEBOOK_CONNECTOR_ID];
+         out.contributingDocs = [notebook];
+-        out.knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, log });
++        out.knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, lastUserMessage, log });
+         return out;
+     }
+ 
+@@ -972,7 +1009,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
+             effectiveConnectorId = NOTEBOOK_CONNECTOR_ID;
+             effectiveConnectorIds = [NOTEBOOK_CONNECTOR_ID];
+             contributingDocs = [notebook];
+-            knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, log });
++            knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, lastUserMessage, log });
+         } else if (routed.length > 0) {
+             // ── 2. Recherche DANS ces connecteurs seulement, avec un plafond de notes pour l'ensemble. ──
+             // Un seul sujet : lot de 60 candidates. Deux sujets : 30 chacun (alternées), puis UN seul tri de
+@@ -1180,27 +1217,48 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
+ 
+     log(`📨 ${messages.length} messages envoyés à Claude, rôles: [${messages.map((m) => m.role).join(', ')}]`);
+ 
+-    const response = await fetch('https://api.anthropic.com/v1/messages', {
+-        method: 'POST',
+-        headers: {
+-            'Content-Type': 'application/json',
+-            'x-api-key': ANTHROPIC_API_KEY,
+-            'anthropic-version': '2023-06-01',
+-        },
+-        body: JSON.stringify({
+-            model: replyModel,
+-            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + referencesContext + discussionContext + reminderContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : '')),
+-            messages,
+-            max_tokens: VANESSA_MAX_TOKENS,
+-        }),
+-    });
++    const systemPrompt = VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + referencesContext + discussionContext + reminderContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : ''));
+ 
+-    if (!response.ok) {
+-        const errorBody = await response.text();
+-        log(`❌ Détail erreur Claude (${response.status}) : ${errorBody}`);
+-        throw new Error(`Claude a répondu ${response.status} : ${errorBody}`);
++    // Outils d'écriture du cahier : déclarés UNIQUEMENT en mode « Mon cahier » — jamais sur les
++    // autres messages, donc aucun coût de token ajouté sur la quasi-totalité des conversations.
++    const notebookToolsActive = effectiveConnectorId === NOTEBOOK_CONNECTOR_ID && !!COLLECTION_USER_NOTES && !!callerId;
++
++    async function callClaude(msgs, { withTools } = {}) {
++        const response = await fetch('https://api.anthropic.com/v1/messages', {
++            method: 'POST',
++            headers: { 'Content-Type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
++            body: JSON.stringify({
++                model: replyModel,
++                system: systemPrompt,
++                messages: msgs,
++                max_tokens: VANESSA_MAX_TOKENS,
++                ...(withTools ? { tools: NOTEBOOK_TOOLS } : {}),
++            }),
++        });
++        if (!response.ok) {
++            const errorBody = await response.text();
++            log(`❌ Détail erreur Claude (${response.status}) : ${errorBody}`);
++            throw new Error(`Claude a répondu ${response.status} : ${errorBody}`);
++        }
++        return response.json();
+     }
+-    const data = await response.json();
++
++    let data = await callClaude(messages, { withTools: notebookToolsActive });
++    let totalInputTokens = data.usage?.input_tokens || 0;
++    let totalOutputTokens = data.usage?.output_tokens || 0;
++
++    // Un SEUL aller-retour d'outils maximum (jamais de boucle) : Vanessa écrit la note, puis
++    // termine sa phrase — ça borne le coût et évite qu'un enchaînement d'outils reparte sans fin.
++    if (notebookToolsActive && data.stop_reason === 'tool_use') {
++        const toolUseBlocks = (data.content || []).filter((b) => b.type === 'tool_use');
++        log(`🛠️ Mon cahier : ${toolUseBlocks.length} outil(s) appelé(s) par Vanessa (${toolUseBlocks.map((b) => b.name).join(', ')})`);
++        const toolResults = await runNotebookTools(toolUseBlocks, { databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId });
++        const followUp = [...messages, { role: 'assistant', content: data.content }, { role: 'user', content: toolResults }];
++        data = await callClaude(followUp, { withTools: false });
++        totalInputTokens += data.usage?.input_tokens || 0;
++        totalOutputTokens += data.usage?.output_tokens || 0;
++    }
++
+     // Ne pas prendre content[0] à l'aveugle : claude-sonnet-5 peut renvoyer
+     // un bloc de réflexion interne (type "thinking") AVANT le bloc de
+     // texte — le premier élément n'est alors pas forcément le texte. On
+@@ -1216,7 +1274,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
+         log('⚠️ Réponse ramenée à la dernière phrase complète (limite de tokens ou de taille atteinte).');
+         await emitEvent('reply_truncated', 'warning', `stop_reason=${data.stop_reason}`, { outputTokens: data.usage?.output_tokens || 0 });
+     }
+-    const answerTokens = (data.usage?.input_tokens || 0) + (data.usage?.output_tokens || 0);
++    const answerTokens = totalInputTokens + totalOutputTokens;
+     return {
+         text: finished.text,
+         tokensUsed: answerTokens + routingTokens, // quota de la personne : réponse + aiguillage
+diff --git a/functions/send-message/src/notebookTools.js b/functions/send-message/src/notebookTools.js
+new file mode 100644
+index 0000000..6619294
+--- /dev/null
++++ b/functions/send-message/src/notebookTools.js
+@@ -0,0 +1,110 @@
++// functions/send-message/src/notebookTools.js — Vanessa
++//
++// Donne à Vanessa la capacité d'ÉCRIRE dans le cahier personnel pendant une conversation
++// (jusqu'ici elle ne pouvait que le LIRE — voir buildNotebookContext dans main.js). Activé
++// UNIQUEMENT quand le mode « Mon cahier » est actif pour ce tour (effectiveConnectorId ===
++// NOTEBOOK_CONNECTOR_ID) : dans tout le reste des conversations, aucun outil n'est déclaré et
++// ça ne coûte donc RIEN en tokens sur la quasi-totalité des messages envoyés à Vanessa.
++//
++// Toute note créée ou modifiée ici passe par functions/_shared/notebookWrites.js — LE MÊME code
++// que la Function manage-notes utilisée par la page « Mon cahier ». La personne peut donc
++// toujours retrouver, corriger ou supprimer depuis cette page ce que Vanessa vient d'écrire :
++// aucun champ ni aucune note « réservée à Vanessa ».
++//
++// Les dates sont résolues par functions/_shared/frenchDateParser.js (règles + regex), PAS par
++// Claude : on demande au modèle la PHRASE dite par la personne ("jeudi à 15h"), jamais un calcul
++// de date — un modèle de langage calcule mal les dates de tête, et ça éviterait un aller-retour
++// inutile pour un calcul qu'une fonction déterministe fait correctement et sans frais.
++import { createNote, updateNote, completeNote, suggestReminder } from './notebookWrites.js';
++
++export const NOTEBOOK_TOOLS = [
++    {
++        name: 'noter',
++        description: "Crée une nouvelle note dans le cahier personnel de cette personne (et seulement le sien). Utilise ça dès qu'elle te demande de noter, retenir ou lui rappeler quelque chose. Si elle a mentionné un moment (jour, heure), mets la PHRASE EXACTE qu'elle a utilisée dans rappel_texte (ex. \"jeudi à 15h\", \"demain\") — ne calcule JAMAIS toi-même une date ISO. Si la date n'a pas pu être comprise, dis-le simplement à la personne et redemande une formulation plus simple (ex. \"jeudi à 15h\" ou \"le 12/01\").",
++        input_schema: {
++            type: 'object',
++            properties: {
++                titre: { type: 'string', description: 'Titre court (facultatif).' },
++                contenu: { type: 'string', description: 'Le texte de la note.' },
++                rappel_texte: { type: 'string', description: "Phrase de la personne indiquant quand la rappeler (facultatif) — ex. \"vendredi à 9h\", \"dans 2 jours\". Laisser vide si aucun rappel demandé." },
++                recurrence: { type: 'string', enum: ['aucune', 'quotidien', 'hebdomadaire'], description: "Si la personne dit que c'est régulier (\"tous les jours\", \"chaque semaine\")." },
++            },
++            required: ['contenu'],
++        },
++    },
++    {
++        name: 'modifier_note',
++        description: "Modifie une note EXISTANTE du cahier. L'id vient du CAHIER DE NOTES affiché plus haut dans ce contexte (entre crochets après chaque note) — n'invente JAMAIS un id, et si tu ne vois pas de quelle note il s'agit, demande à la personne de préciser plutôt que de deviner.",
++        input_schema: {
++            type: 'object',
++            properties: {
++                id: { type: 'string', description: 'Identifiant exact de la note, copié du cahier.' },
++                titre: { type: 'string' },
++                contenu: { type: 'string' },
++                rappel_texte: { type: 'string', description: 'Nouvelle phrase de rappel, ou "aucun" / "annule" pour retirer le rappel existant.' },
++                recurrence: { type: 'string', enum: ['aucune', 'quotidien', 'hebdomadaire'] },
++            },
++            required: ['id'],
++        },
++    },
++    {
++        name: 'terminer_note',
++        description: "Marque une note comme faite (ou la rouvre si la personne dit qu'elle n'est finalement pas terminée, ou qu'il faut la refaire). L'id vient du CAHIER DE NOTES affiché plus haut — n'invente jamais un id.",
++        input_schema: {
++            type: 'object',
++            properties: {
++                id: { type: 'string' },
++                fait: { type: 'boolean', description: 'true pour marquer faite (par défaut), false pour rouvrir.' },
++            },
++            required: ['id'],
++        },
++    },
++];
++
++const NO_REMINDER_WORDS = /^(aucun|annule|annuler|supprime|retire|non|rien)e?s?$/i;
++
++/** Exécute un appel d'outil et renvoie { content, is_error } au format attendu par l'API Claude (tool_result). */
++async function runOne(name, input, ctx) {
++    try {
++        if (name === 'noter') {
++            let rappelAt;
++            if (input.rappel_texte && !NO_REMINDER_WORDS.test(input.rappel_texte.trim())) {
++                const r = suggestReminder(input.rappel_texte);
++                if (!r) return { content: `Je n'ai pas compris la date "${input.rappel_texte}" — redemande une formulation simple (ex. "jeudi à 15h", "demain", "le 12/01") avant de réessayer.`, is_error: true };
++                rappelAt = r.rappelAt;
++            }
++            const note = await createNote({ ...ctx, body: { title: input.titre, content: input.contenu, rappelAt, recurrence: input.recurrence } });
++            return { content: JSON.stringify({ ok: true, id: note.$id, rappelAt: note.rappelAt }) };
++        }
++        if (name === 'modifier_note') {
++            const body = { title: input.titre, content: input.contenu, recurrence: input.recurrence };
++            if (input.rappel_texte !== undefined) {
++                if (NO_REMINDER_WORDS.test(String(input.rappel_texte).trim())) body.rappelAt = null;
++                else {
++                    const r = suggestReminder(input.rappel_texte);
++                    if (!r) return { content: `Je n'ai pas compris la date "${input.rappel_texte}" — redemande une formulation simple avant de réessayer.`, is_error: true };
++                    body.rappelAt = r.rappelAt;
++                }
++            }
++            const note = await updateNote({ ...ctx, id: input.id, body });
++            return { content: JSON.stringify({ ok: true, id: note.$id, rappelAt: note.rappelAt }) };
++        }
++        if (name === 'terminer_note') {
++            const note = await completeNote({ ...ctx, id: input.id, done: input.fait !== false });
++            return { content: JSON.stringify({ ok: true, id: note.$id, status: note.status, rappelAt: note.rappelAt }) };
++        }
++        return { content: `Outil inconnu : ${name}`, is_error: true };
++    } catch (err) {
++        return { content: err.message || 'Échec.', is_error: true };
++    }
++}
++
++/** Exécute, dans l'ordre, tous les blocs tool_use d'une réponse Claude ; renvoie les tool_result correspondants. */
++export async function runNotebookTools(toolUseBlocks, ctx) {
++    const results = [];
++    for (const block of toolUseBlocks) {
++        const r = await runOne(block.name, block.input || {}, ctx);
++        results.push({ type: 'tool_result', tool_use_id: block.id, content: r.content, is_error: r.is_error === true });
++    }
++    return results;
++}
+diff --git a/functions/send-message/src/notebookWrites.js b/functions/send-message/src/notebookWrites.js
+new file mode 100644
+index 0000000..4a768f8
+--- /dev/null
++++ b/functions/send-message/src/notebookWrites.js
+@@ -0,0 +1,161 @@
++// ⚠️ FICHIER GÉNÉRÉ — NE PAS MODIFIER ICI.
++// Source : functions/_shared/notebookWrites.js — puis `node scripts/syncPersona.mjs`.
++
++// functions/_shared/notebookWrites.js — Vanessa
++// Recopié dans manage-notes et send-message par `node scripts/syncPersona.mjs`.
++//
++// Logique commune de lecture/écriture d'une note du cahier personnel, partagée entre :
++//  - manage-notes (ce que la PERSONNE fait depuis la page « Mon cahier ») ;
++//  - send-message (ce que VANESSA fait pendant une discussion, via les outils Claude).
++// Un seul endroit pour les règles (limites de taille, qui a le droit de lire/écrire quoi,
++// champs valides) : la personne peut donc toujours modifier depuis la page une note que
++// Vanessa a créée ou changée — même code, mêmes champs, aucune différence de traitement
++// selon qui a écrit quoi.
++import { ID, Permission, Role, Query } from 'node-appwrite';
++import { detectDateFr } from './frenchDateParser.js';
++
++export const MAX_TITLE_CHARS = 120;
++export const MAX_CONTENT_CHARS = 5000;
++export const MAX_NOTES_PER_USER = 300;
++export const MAX_ITEMS = 20;
++export const MAX_ITEM_CHARS = 200;
++export const RECURRENCES = ['aucune', 'quotidien', 'hebdomadaire'];
++export const STATUSES = ['ouvert', 'fait'];
++
++const clean = (v, max) => String(v ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
++
++/** Checklist (« programme ») : tableau de { text, done }, stocké en JSON dans l'attribut `items` (string). */
++export function parseItems(raw) {
++    if (!raw) return [];
++    try {
++        const arr = JSON.parse(raw);
++        if (!Array.isArray(arr)) return [];
++        return arr.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true }));
++    } catch { return []; }
++}
++export function serializeItems(items) {
++    if (!Array.isArray(items) || items.length === 0) return '';
++    return JSON.stringify(items.slice(0, MAX_ITEMS).map((it) => ({ text: clean(it?.text, MAX_ITEM_CHARS), done: it?.done === true })).filter((it) => it.text));
++}
++
++export function toPublicNote(d) {
++    return {
++        $id: d.$id,
++        title: d.title || '',
++        content: d.content || '',
++        items: parseItems(d.items),
++        rappelAt: d.rappelAt || null,
++        recurrence: RECURRENCES.includes(d.recurrence) ? d.recurrence : 'aucune',
++        status: STATUSES.includes(d.status) ? d.status : 'ouvert',
++        createdAt: d.createdAt || d.$createdAt,
++        updatedAt: d.updatedAt || d.$updatedAt,
++    };
++}
++
++/**
++ * Essaie de reconnaître une date/heure dans un texte pour PROPOSER un rappel — ne fixe
++ * jamais un rappel sans confirmation explicite de la personne (ou de Vanessa, qui doit
++ * toujours lui redire la date à voix haute avant de l'enregistrer : voir le prompt outil).
++ */
++export function suggestReminder(text, now = new Date()) {
++    const r = detectDateFr(text, now);
++    return r ? { rappelAt: r.iso, matchedText: r.matchedText } : null;
++}
++
++/** Lit une note et vérifie que `callerId` en est bien le propriétaire. Renvoie null sinon (jamais une erreur qui distinguerait « n'existe pas » de « pas à toi »). */
++export async function getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId }) {
++    if (!id) return null;
++    try {
++        const doc = await databases.getDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++        return doc.userId === callerId ? doc : null;
++    } catch { return null; }
++}
++
++export async function listNotes({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, limit = MAX_NOTES_PER_USER }) {
++    const result = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [
++        Query.equal('userId', callerId), Query.limit(limit),
++    ]);
++    return result.documents.map(toPublicNote).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
++}
++
++function validatePatch(body) {
++    const patch = {};
++    if (body.title !== undefined) patch.title = clean(body.title, MAX_TITLE_CHARS);
++    if (body.content !== undefined) patch.content = clean(body.content, MAX_CONTENT_CHARS);
++    if (body.items !== undefined) patch.items = serializeItems(body.items);
++    if (body.rappelAt !== undefined) {
++        if (body.rappelAt === null || body.rappelAt === '') patch.rappelAt = null;
++        else {
++            const t = Date.parse(body.rappelAt);
++            if (!Number.isFinite(t)) throw new Error('Date de rappel invalide.');
++            patch.rappelAt = new Date(t).toISOString();
++        }
++    }
++    if (body.recurrence !== undefined) {
++        if (!RECURRENCES.includes(body.recurrence)) throw new Error(`Récurrence inconnue : ${body.recurrence}`);
++        patch.recurrence = body.recurrence;
++    }
++    if (body.status !== undefined) {
++        if (!STATUSES.includes(body.status)) throw new Error(`Statut inconnu : ${body.status}`);
++        patch.status = body.status;
++    }
++    return patch;
++}
++
++export async function createNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, body }) {
++    const patch = validatePatch(body);
++    if (!patch.content && !patch.title) throw new Error('La note est vide.');
++    const existing = await databases.listDocuments(DATABASE_ID, COLLECTION_USER_NOTES, [Query.equal('userId', callerId), Query.limit(1)]);
++    if (existing.total >= MAX_NOTES_PER_USER) throw new Error(`Tu as atteint la limite de ${MAX_NOTES_PER_USER} notes. Supprime-en pour en ajouter.`);
++    const now = new Date().toISOString();
++    const doc = await databases.createDocument(DATABASE_ID, COLLECTION_USER_NOTES, ID.unique(), {
++        userId: callerId,
++        title: patch.title || '',
++        content: patch.content || '',
++        items: patch.items || '',
++        rappelAt: patch.rappelAt || null,
++        recurrence: patch.recurrence || 'aucune',
++        status: patch.status || 'ouvert',
++        createdAt: now, updatedAt: now,
++    }, [Permission.read(Role.user(callerId)), Permission.update(Role.user(callerId)), Permission.delete(Role.user(callerId))]);
++    return toPublicNote(doc);
++}
++
++export async function updateNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, body }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = validatePatch(body);
++    patch.updatedAt = new Date().toISOString();
++    const nextTitle = patch.title ?? note.title;
++    const nextContent = patch.content ?? note.content;
++    if (!nextTitle && !nextContent) throw new Error('La note ne peut pas être entièrement vide — supprime-la plutôt.');
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++/** Prochaine échéance d'une note récurrente, à partir de la dernière — utilisé ici et par la Function notebook-reminders. */
++export function nextOccurrence(rappelAtIso, recurrence) {
++    const stepMs = recurrence === 'quotidien' ? 86400000 : 604800000; // 'hebdomadaire' ou toute autre valeur : 7 jours
++    return new Date(Date.parse(rappelAtIso) + stepMs).toISOString();
++}
++
++/** Marque une note faite / à refaire. Si une récurrence est réglée, programme directement la prochaine échéance plutôt que de clore la note pour de bon. */
++export async function completeNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id, done = true }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    const patch = { updatedAt: new Date().toISOString() };
++    if (done && note.recurrence && note.recurrence !== 'aucune' && note.rappelAt) {
++        patch.rappelAt = nextOccurrence(note.rappelAt, note.recurrence);
++        patch.status = 'ouvert'; // la récurrence reprogramme, ne clôt pas
++    } else {
++        patch.status = done ? 'fait' : 'ouvert';
++    }
++    const doc = await databases.updateDocument(DATABASE_ID, COLLECTION_USER_NOTES, id, patch);
++    return toPublicNote(doc);
++}
++
++export async function deleteNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, id }) {
++    const note = await getOwnedNote({ databases, DATABASE_ID, COLLECTION_USER_NOTES, id, callerId });
++    if (!note) throw new Error('Note introuvable.');
++    await databases.deleteDocument(DATABASE_ID, COLLECTION_USER_NOTES, id);
++}
+diff --git a/functions/send-message/test/notebookTools.test.mjs b/functions/send-message/test/notebookTools.test.mjs
+new file mode 100644
+index 0000000..c29007c
+--- /dev/null
++++ b/functions/send-message/test/notebookTools.test.mjs
+@@ -0,0 +1,101 @@
++// node --experimental-test-module-mocks --test test/notebookTools.test.mjs
++import test, { mock } from 'node:test';
++import assert from 'node:assert/strict';
++
++const notes = new Map();
++let seq = 0;
++class FakeDatabases {
++    async getDocument(db, col, id) { const d = notes.get(id); if (!d) throw new Error('not found'); return d; }
++    async createDocument(db, col, id, data) { const key = id === 'unique()' ? `n${++seq}` : id; const d = { $id: key, ...data }; notes.set(key, d); return d; }
++    async updateDocument(db, col, id, data) { const d = notes.get(id); Object.assign(d, data); return d; }
++    async deleteDocument(db, col, id) { notes.delete(id); }
++    async listDocuments(db, col, queries) {
++        let docs = [...notes.values()];
++        for (const raw of queries) {
++            const q = JSON.parse(raw);
++            if (q.method === 'equal') docs = docs.filter((d) => q.values.includes(d[q.attribute]));
++        }
++        return { total: docs.length, documents: docs };
++    }
++}
++mock.module('node-appwrite', {
++    namedExports: {
++        ID: { unique: () => 'unique()' },
++        Permission: { read: () => 'r', update: () => 'u', delete: () => 'd' },
++        Role: { user: (id) => `user:${id}` },
++        Query: new Proxy({}, { get: (_, method) => (attribute, values) => JSON.stringify({ method, attribute, values: [].concat(values ?? []) }) }),
++    },
++});
++const { NOTEBOOK_TOOLS, runNotebookTools } = await import('../src/notebookTools.js');
++
++const ctx = () => ({ databases: new FakeDatabases(), DATABASE_ID: 'db', COLLECTION_USER_NOTES: 'N', callerId: 'awa' });
++
++test('3 outils déclarés, avec un schéma minimal cohérent', () => {
++    assert.equal(NOTEBOOK_TOOLS.length, 3);
++    assert.deepEqual(NOTEBOOK_TOOLS.map((t) => t.name), ['noter', 'modifier_note', 'terminer_note']);
++    assert.ok(NOTEBOOK_TOOLS.every((t) => t.input_schema?.type === 'object'));
++});
++
++test('noter : sans date, crée une note simple', async () => {
++    const [r] = await runNotebookTools([{ id: 't1', name: 'noter', input: { contenu: 'Acheter du riz' } }], ctx());
++    assert.equal(r.is_error, false);
++    const body = JSON.parse(r.content);
++    assert.equal(body.ok, true);
++    assert.equal(body.rappelAt, null);
++});
++
++test('noter : avec une phrase de date reconnue, programme le rappel', async () => {
++    const [r] = await runNotebookTools([{ id: 't2', name: 'noter', input: { contenu: 'Payer la facture', rappel_texte: 'demain à 9h' } }], ctx());
++    const body = JSON.parse(r.content);
++    assert.equal(body.ok, true);
++    assert.ok(body.rappelAt);
++});
++
++test('noter : phrase de date incompréhensible → erreur claire, rien n\'est créé', async () => {
++    const before = notes.size;
++    const [r] = await runNotebookTools([{ id: 't3', name: 'noter', input: { contenu: 'Truc', rappel_texte: 'blablabla' } }], ctx());
++    assert.equal(r.is_error, true);
++    assert.match(r.content, /n'ai pas compris/);
++    assert.equal(notes.size, before);
++});
++
++test('modifier_note : "annule" retire le rappel existant', async () => {
++    const [created] = await runNotebookTools([{ id: 't4', name: 'noter', input: { contenu: 'Avec rappel', rappel_texte: 'demain' } }], ctx());
++    const id = JSON.parse(created.content).id;
++    const [r] = await runNotebookTools([{ id: 't5', name: 'modifier_note', input: { id, rappel_texte: 'annule' } }], ctx());
++    const body = JSON.parse(r.content);
++    assert.equal(body.ok, true);
++    assert.equal(body.rappelAt, null);
++});
++
++test('modifier_note : impossible sur la note de quelqu\'un d\'autre', async () => {
++    const other = ctx(); other.callerId = 'kofi';
++    const [created] = await runNotebookTools([{ id: 't6', name: 'noter', input: { contenu: 'Secret de Kofi' } }], other);
++    const id = JSON.parse(created.content).id;
++    const [r] = await runNotebookTools([{ id: 't7', name: 'modifier_note', input: { id, contenu: 'piraté' } }], ctx());
++    assert.equal(r.is_error, true);
++});
++
++test('terminer_note : marque fait, puis rouvre avec fait:false', async () => {
++    const [created] = await runNotebookTools([{ id: 't8', name: 'noter', input: { contenu: 'À faire' } }], ctx());
++    const id = JSON.parse(created.content).id;
++    const [done] = await runNotebookTools([{ id: 't9', name: 'terminer_note', input: { id } }], ctx());
++    assert.equal(JSON.parse(done.content).status, 'fait');
++    const [reopened] = await runNotebookTools([{ id: 't10', name: 'terminer_note', input: { id, fait: false } }], ctx());
++    assert.equal(JSON.parse(reopened.content).status, 'ouvert');
++});
++
++test('plusieurs outils dans une même réponse : exécutés dans l\'ordre, un tool_result chacun', async () => {
++    const results = await runNotebookTools([
++        { id: 'a', name: 'noter', input: { contenu: 'Un' } },
++        { id: 'b', name: 'noter', input: { contenu: 'Deux' } },
++    ], ctx());
++    assert.equal(results.length, 2);
++    assert.equal(results[0].tool_use_id, 'a');
++    assert.equal(results[1].tool_use_id, 'b');
++});
++
++test('outil inconnu (défensif) : tool_result en erreur plutôt qu\'une exception', async () => {
++    const [r] = await runNotebookTools([{ id: 'z', name: 'supprimer_tout', input: {} }], ctx());
++    assert.equal(r.is_error, true);
++});
+diff --git a/scripts/setupNotebookV2.mjs b/scripts/setupNotebookV2.mjs
+new file mode 100644
+index 0000000..c1bdcd3
+--- /dev/null
++++ b/scripts/setupNotebookV2.mjs
+@@ -0,0 +1,52 @@
++// scripts/setupNotebookV2.mjs — Vanessa
++//
++// À exécuter UNE SEULE FOIS (sans danger si relancé). Ajoute à la collection EXISTANTE du
++// cahier de notes personnel (COLLECTION_USER_NOTES) les champs nécessaires aux vrais rappels
++// programmés, à la checklist (« programme ») et au statut fait/à faire — rien n'est recréé,
++// les notes déjà écrites restent intactes (ces nouveaux champs seront simplement vides dessus).
++//
++//   APPWRITE_ENDPOINT=... APPWRITE_PROJECT_ID=... APPWRITE_API_KEY=... APPWRITE_DATABASE_ID=... \
++//   APPWRITE_COLLECTION_USER_NOTES=<ID de ta collection « user_notes » actuelle> node scripts/setupNotebookV2.mjs
++// (clé API temporaire avec les droits attributes + indexes en lecture/écriture ; à supprimer ensuite)
++import { Client, Databases } from 'node-appwrite';
++
++const client = new Client().setEndpoint(process.env.APPWRITE_ENDPOINT).setProject(process.env.APPWRITE_PROJECT_ID).setKey(process.env.APPWRITE_API_KEY);
++const db = new Databases(client);
++const DB = process.env.APPWRITE_DATABASE_ID;
++const NOTES = process.env.APPWRITE_COLLECTION_USER_NOTES;
++if (!DB || !NOTES) { console.error('Il manque APPWRITE_DATABASE_ID ou APPWRITE_COLLECTION_USER_NOTES.'); process.exit(1); }
++
++const done = (label) => console.log(`   ＋ ${label}`);
++const already = (label) => console.log(`   ✔ ${label} : déjà là`);
++async function tolerate(label, fn) { try { await fn(); done(label); } catch (e) { if (e.code === 409) already(label); else throw e; } }
++
++try { await db.getCollection(DB, NOTES); console.log(`✔ Collection ${NOTES} : déjà là`); }
++catch { console.error(`La collection ${NOTES} n'existe pas — ce script ajoute des champs à ton cahier EXISTANT, il ne le crée pas.`); process.exit(1); }
++
++const str = (key, size, required = false) => tolerate(`${NOTES}.${key}`, () => db.createStringAttribute(DB, NOTES, key, size, required, required ? undefined : '', false));
++
++// rappelAt : ISO 8601 (UTC) ou '' = aucun rappel programmé.
++await str('rappelAt', 40);
++// recurrence : 'aucune' | 'quotidien' | 'hebdomadaire'.
++await str('recurrence', 20);
++// status : 'ouvert' | 'fait'.
++await str('status', 20);
++// items : checklist/« programme », stockée en JSON (voir notebookWrites.js) — '' = pas de checklist.
++await str('items', 4000);
++// Antidoublon d'envoi par la Function planifiée notebook-reminders (voir plus bas) : dernière fois
++// qu'un rappel a VRAIMENT été envoyé pour cette note, pour ne jamais en envoyer deux fois d'affilée
++// au même passage de cron si un envoi précédent a échoué à mi-chemin.
++await str('lastReminderSentAt', 40);
++
++console.log('Attente de la création des attributs…');
++await new Promise((r) => setTimeout(r, 10000));
++
++const idx = (key, type, attrs) => tolerate(`index ${key}`, () => db.createIndex(DB, NOTES, key, type, attrs));
++// La Function planifiée cherche « tous les rappels dus, tous utilisateurs confondus » — un index
++// sur rappelAt seul (pas besoin de filtrer par utilisateur à ce moment-là, c'est elle qui tourne
++// pour tout le monde).
++await idx('rappelAt', 'key', ['rappelAt']);
++await idx('status', 'key', ['status']);
++
++console.log('Terminé. Rien à changer côté Function manage-notes : elle utilise déjà COLLECTION_USER_NOTES.');
++console.log('Pense à créer la Function planifiée « notebook-reminders » (voir functions/notebook-reminders/README.md) et son cron (ex. toutes les 15 minutes).');
+diff --git a/scripts/syncPersona.mjs b/scripts/syncPersona.mjs
+index 2de03d3..6b976e8 100644
+--- a/scripts/syncPersona.mjs
++++ b/scripts/syncPersona.mjs
+@@ -11,6 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+ export const SHARED = [
+     { source: path.join(root, 'functions/_shared/vanessaPersona.js'), out: 'persona.js', targets: ['send-message', 'vanessa-daily-post', 'vanessa-checkin', 'manage-campaigns', 'ads-reminders'] },
+     { source: path.join(root, 'functions/_shared/campaignDates.js'), out: 'campaignDates.js', targets: ['manage-campaigns', 'manage-subscriptions'] },
++    { source: path.join(root, 'functions/_shared/frenchDateParser.js'), out: 'frenchDateParser.js', targets: ['manage-notes', 'send-message', 'notebook-reminders'] },
++    { source: path.join(root, 'functions/_shared/notebookWrites.js'), out: 'notebookWrites.js', targets: ['manage-notes', 'send-message', 'notebook-reminders'] },
+ ];
+ export const SOURCE = SHARED[0].source;     // (conservés pour les tests existants)
+ export const TARGETS = SHARED[0].targets;
+diff --git a/src/features/notes/services/notesService.ts b/src/features/notes/services/notesService.ts
+index 38b4cc0..5dd7d49 100644
+--- a/src/features/notes/services/notesService.ts
++++ b/src/features/notes/services/notesService.ts
+@@ -1,19 +1,57 @@
+ // src/features/notes/services/notesService.ts — Vanessa
+ // Cahier de notes personnel. Tout passe par la Function `manage-notes`, qui ne
+ // donne accès qu'aux notes de la personne connectée.
++//
++// Les champs rappelAt/recurrence/items/status sont les mêmes que ceux que Vanessa
++// utilise depuis la discussion (outils `noter`/`modifier_note`/`terminer_note`,
++// voir functions/send-message/src/notebookTools.js) : une note que Vanessa crée ou
++// change reste donc modifiable ici exactement comme une note tapée par la personne.
+ import { callFunction } from '@/api/functionsClient';
+ import { FUNCTIONS } from '@/api/constants';
+ 
++export interface NoteItem {
++    text: string;
++    done: boolean;
++}
++
++export type NoteRecurrence = 'aucune' | 'quotidien' | 'hebdomadaire';
++export type NoteStatus = 'ouvert' | 'fait';
++
+ export interface UserNote {
+     $id: string;
+     title: string;
+     content: string;
++    items: NoteItem[];
++    rappelAt: string | null;
++    recurrence: NoteRecurrence;
++    status: NoteStatus;
+     createdAt: string;
+     updatedAt: string;
+ }
+ 
++export interface NotePatch {
++    title?: string;
++    content?: string;
++    items?: NoteItem[];
++    rappelAt?: string | null;
++    recurrence?: NoteRecurrence;
++    status?: NoteStatus;
++}
++
++export interface DateSuggestion {
++    rappelAt: string;
++    matchedText: string;
++}
++
+ export const NOTE_MAX_TITLE = 120;
+ export const NOTE_MAX_CONTENT = 5000;
++export const NOTE_MAX_ITEMS = 20;
++export const NOTE_MAX_ITEM_CHARS = 200;
++export const NOTE_RECURRENCES: { value: NoteRecurrence; label: string }[] = [
++    { value: 'aucune', label: 'Une seule fois' },
++    { value: 'quotidien', label: 'Tous les jours' },
++    { value: 'hebdomadaire', label: 'Toutes les semaines' },
++];
+ 
+ export const notesService = {
+     async list(): Promise<UserNote[]> {
+@@ -21,17 +59,29 @@ export const notesService = {
+         return result.notes;
+     },
+ 
+-    async create(title: string, content: string): Promise<UserNote> {
+-        const result = await callFunction<{ note: UserNote }>(FUNCTIONS.MANAGE_NOTES, { action: 'create', title, content });
++    async create(patch: NotePatch): Promise<UserNote> {
++        const result = await callFunction<{ note: UserNote }>(FUNCTIONS.MANAGE_NOTES, { action: 'create', ...patch });
++        return result.note;
++    },
++
++    async update(id: string, patch: NotePatch): Promise<UserNote> {
++        const result = await callFunction<{ note: UserNote }>(FUNCTIONS.MANAGE_NOTES, { action: 'update', id, ...patch });
+         return result.note;
+     },
+ 
+-    async update(id: string, title: string, content: string): Promise<UserNote> {
+-        const result = await callFunction<{ note: UserNote }>(FUNCTIONS.MANAGE_NOTES, { action: 'update', id, title, content });
++    /** Marque une note faite (ou la rouvre avec done:false). Si une récurrence est réglée, le serveur reprogramme directement la prochaine échéance. */
++    async complete(id: string, done = true): Promise<UserNote> {
++        const result = await callFunction<{ note: UserNote }>(FUNCTIONS.MANAGE_NOTES, { action: 'complete', id, done });
+         return result.note;
+     },
+ 
+     async remove(id: string): Promise<void> {
+         await callFunction(FUNCTIONS.MANAGE_NOTES, { action: 'delete', id });
+     },
++
++    /** Reconnaît une date/heure en français dans `text` — aucune écriture, aucun appel à Claude (coût zéro). */
++    async detectDate(text: string): Promise<DateSuggestion | null> {
++        const result = await callFunction<{ suggestion: DateSuggestion | null }>(FUNCTIONS.MANAGE_NOTES, { action: 'detect_date', text });
++        return result.suggestion;
++    },
+ };
+diff --git a/src/pages/NotesPage.tsx b/src/pages/NotesPage.tsx
+index 195ff4c..795ef02 100644
+--- a/src/pages/NotesPage.tsx
++++ b/src/pages/NotesPage.tsx
+@@ -1,25 +1,63 @@
+ // src/pages/NotesPage.tsx — Vanessa
+ // « Mon cahier » : l'espace de notes personnel. Vanessa s'en sert comme unique base de
+ // connaissances quand le connecteur « Mon cahier » est actif dans le chat.
++//
++// Tout ce que Vanessa peut faire depuis la discussion (ajouter un rappel, une récurrence,
++// une liste à cocher, marquer une note faite) est éditable ici de la même façon — mêmes
++// champs, même Function (`manage-notes`) : aucune note « spéciale » selon qui l'a écrite.
+ import { useState, useEffect, useMemo } from 'react';
+ import { Link } from 'react-router-dom';
+-import { notesService, NOTE_MAX_TITLE, NOTE_MAX_CONTENT, type UserNote } from '@/features/notes/services/notesService';
++import {
++    notesService,
++    NOTE_MAX_TITLE,
++    NOTE_MAX_CONTENT,
++    NOTE_MAX_ITEMS,
++    NOTE_MAX_ITEM_CHARS,
++    NOTE_RECURRENCES,
++    type UserNote,
++    type NoteItem,
++    type NoteRecurrence,
++} from '@/features/notes/services/notesService';
+ 
+ function formatDate(iso: string) {
+     if (!iso) return '';
+     return new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+ }
+ 
++// <input type="datetime-local"> veut une heure locale "YYYY-MM-DDTHH:mm", sans le Z/offset.
++function isoToLocalInput(iso: string | null): string {
++    if (!iso) return '';
++    const d = new Date(iso);
++    if (Number.isNaN(d.getTime())) return '';
++    const pad = (n: number) => String(n).padStart(2, '0');
++    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
++}
++function localInputToIso(local: string): string | null {
++    if (!local) return null;
++    const d = new Date(local);
++    return Number.isNaN(d.getTime()) ? null : d.toISOString();
++}
++
++type StatusFilter = 'tous' | 'ouvert' | 'fait';
++
+ export default function NotesPage() {
+     const [notes, setNotes] = useState<UserNote[]>([]);
+     const [loading, setLoading] = useState(true);
+     const [loadError, setLoadError] = useState<string | null>(null);
+     const [search, setSearch] = useState('');
++    const [statusFilter, setStatusFilter] = useState<StatusFilter>('tous');
+ 
+     // Une seule zone d'édition à la fois : `editingId === 'new'` = nouvelle note.
+     const [editingId, setEditingId] = useState<string | null>(null);
+     const [title, setTitle] = useState('');
+     const [content, setContent] = useState('');
++    const [items, setItems] = useState<NoteItem[]>([]);
++    const [newItemText, setNewItemText] = useState('');
++    const [rappelLocal, setRappelLocal] = useState(''); // datetime-local
++    const [rappelPhrase, setRappelPhrase] = useState(''); // ex: "jeudi à 15h"
++    const [detecting, setDetecting] = useState(false);
++    const [detectMsg, setDetectMsg] = useState<string | null>(null);
++    const [recurrence, setRecurrence] = useState<NoteRecurrence>('aucune');
+     const [saving, setSaving] = useState(false);
+     const [formError, setFormError] = useState<string | null>(null);
+     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+@@ -38,21 +76,72 @@ export default function NotesPage() {
+ 
+     useEffect(() => { load(); }, []);
+ 
+-    const openNew = () => { setEditingId('new'); setTitle(''); setContent(''); setFormError(null); };
+-    const openEdit = (n: UserNote) => { setEditingId(n.$id); setTitle(n.title); setContent(n.content); setFormError(null); };
++    const resetForm = () => {
++        setTitle(''); setContent(''); setItems([]); setNewItemText('');
++        setRappelLocal(''); setRappelPhrase(''); setDetectMsg(null); setRecurrence('aucune');
++        setFormError(null);
++    };
++    const openNew = () => { setEditingId('new'); resetForm(); };
++    const openEdit = (n: UserNote) => {
++        setEditingId(n.$id);
++        setTitle(n.title);
++        setContent(n.content);
++        setItems(n.items || []);
++        setNewItemText('');
++        setRappelLocal(isoToLocalInput(n.rappelAt));
++        setRappelPhrase('');
++        setDetectMsg(null);
++        setRecurrence(n.recurrence || 'aucune');
++        setFormError(null);
++    };
+     const closeForm = () => { setEditingId(null); setFormError(null); };
+ 
++    const handleDetect = async () => {
++        if (!rappelPhrase.trim()) return;
++        setDetecting(true);
++        setDetectMsg(null);
++        try {
++            const suggestion = await notesService.detectDate(rappelPhrase.trim());
++            if (suggestion) {
++                setRappelLocal(isoToLocalInput(suggestion.rappelAt));
++                setDetectMsg(`Compris : « ${suggestion.matchedText} ». Vérifie la date ci-dessous.`);
++            } else {
++                setDetectMsg("Pas trouvé de date là-dedans — règle l'heure toi-même ci-dessous.");
++            }
++        } catch {
++            setDetectMsg("Erreur pendant la détection — règle l'heure toi-même ci-dessous.");
++        } finally {
++            setDetecting(false);
++        }
++    };
++
++    const addItem = () => {
++        const text = newItemText.trim().slice(0, NOTE_MAX_ITEM_CHARS);
++        if (!text || items.length >= NOTE_MAX_ITEMS) return;
++        setItems((prev) => [...prev, { text, done: false }]);
++        setNewItemText('');
++    };
++    const toggleItem = (idx: number) => setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, done: !it.done } : it)));
++    const removeItem = (idx: number) => setItems((prev) => prev.filter((_, i) => i !== idx));
++
+     const handleSave = async (e: React.FormEvent) => {
+         e.preventDefault();
+         if (!title.trim() && !content.trim()) return;
+         setSaving(true);
+         setFormError(null);
+         try {
++            const patch = {
++                title,
++                content,
++                items,
++                rappelAt: localInputToIso(rappelLocal),
++                recurrence,
++            };
+             if (editingId === 'new') {
+-                const created = await notesService.create(title, content);
++                const created = await notesService.create(patch);
+                 setNotes((prev) => [created, ...prev]);
+             } else if (editingId) {
+-                const updated = await notesService.update(editingId, title, content);
++                const updated = await notesService.update(editingId, patch);
+                 // La note modifiée remonte en tête : c'est la plus récente.
+                 setNotes((prev) => [updated, ...prev.filter((n) => n.$id !== editingId)]);
+             }
+@@ -64,6 +153,18 @@ export default function NotesPage() {
+         }
+     };
+ 
++    const handleToggleDone = async (n: UserNote) => {
++        const previous = notes;
++        const optimisticDone = n.status !== 'fait';
++        setNotes((prev) => prev.map((x) => (x.$id === n.$id ? { ...x, status: optimisticDone ? 'fait' : 'ouvert' } : x)));
++        try {
++            const updated = await notesService.complete(n.$id, optimisticDone);
++            setNotes((prev) => prev.map((x) => (x.$id === n.$id ? updated : x)));
++        } catch {
++            setNotes(previous);
++        }
++    };
++
+     const handleDelete = async (id: string) => {
+         const previous = notes;
+         setNotes((prev) => prev.filter((n) => n.$id !== id));
+@@ -78,9 +179,17 @@ export default function NotesPage() {
+ 
+     const filtered = useMemo(() => {
+         const q = search.trim().toLowerCase();
+-        if (!q) return notes;
+-        return notes.filter((n) => n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q));
+-    }, [notes, search]);
++        let list = notes;
++        if (statusFilter !== 'tous') list = list.filter((n) => n.status === statusFilter);
++        if (q) list = list.filter((n) => n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q));
++        // Les notes avec un rappel à venir remontent en premier, triées par échéance ; le reste suit par date de modification.
++        return [...list].sort((a, b) => {
++            if (a.rappelAt && b.rappelAt) return a.rappelAt.localeCompare(b.rappelAt);
++            if (a.rappelAt) return -1;
++            if (b.rappelAt) return 1;
++            return String(b.updatedAt).localeCompare(String(a.updatedAt));
++        });
++    }, [notes, search, statusFilter]);
+ 
+     const form = (
+         <form onSubmit={handleSave} className="bg-white rounded-3xl p-5 space-y-3 border border-gray-100">
+@@ -94,11 +203,82 @@ export default function NotesPage() {
+                 value={content}
+                 onChange={(e) => setContent(e.target.value.slice(0, NOTE_MAX_CONTENT))}
+                 placeholder="Écris ce que tu veux garder : un rendez-vous, une idée, un numéro, une tâche..."
+-                rows={8}
++                rows={6}
+                 autoFocus
+                 className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand resize-y"
+             />
+-            <p className="text-xs text-gray-300 text-right">{content.length} / {NOTE_MAX_CONTENT}</p>
++            <p className="text-xs text-gray-300 text-right -mt-2">{content.length} / {NOTE_MAX_CONTENT}</p>
++
++            {/* Programme / checklist */}
++            <div className="space-y-1.5">
++                <p className="text-xs font-semibold text-gray-500">Programme (optionnel)</p>
++                {items.map((it, idx) => (
++                    <div key={idx} className="flex items-center gap-2">
++                        <input type="checkbox" checked={it.done} onChange={() => toggleItem(idx)} className="shrink-0" />
++                        <span className={`flex-1 text-sm break-words ${it.done ? 'line-through text-gray-300' : 'text-gray-700'}`}>{it.text}</span>
++                        <button type="button" onClick={() => removeItem(idx)} className="text-xs text-red-400 hover:text-red-600 shrink-0">✕</button>
++                    </div>
++                ))}
++                {items.length < NOTE_MAX_ITEMS && (
++                    <div className="flex items-center gap-2">
++                        <input
++                            value={newItemText}
++                            onChange={(e) => setNewItemText(e.target.value.slice(0, NOTE_MAX_ITEM_CHARS))}
++                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } }}
++                            placeholder="+ étape (ex: payer le loyer)"
++                            className="flex-1 rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
++                        />
++                        <button type="button" onClick={addItem} className="text-xs font-semibold text-gray-500 bg-gray-100 rounded-lg px-2.5 py-1.5 shrink-0">Ajouter</button>
++                    </div>
++                )}
++            </div>
++
++            {/* Rappel */}
++            <div className="space-y-1.5 border-t border-gray-100 pt-3">
++                <p className="text-xs font-semibold text-gray-500">Rappel (optionnel)</p>
++                <div className="flex items-center gap-2">
++                    <input
++                        value={rappelPhrase}
++                        onChange={(e) => setRappelPhrase(e.target.value)}
++                        placeholder="Écris en français : jeudi à 15h, dans 2 jours..."
++                        className="flex-1 rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
++                    />
++                    <button
++                        type="button"
++                        onClick={handleDetect}
++                        disabled={detecting || !rappelPhrase.trim()}
++                        className="text-xs font-semibold text-gray-500 bg-gray-100 rounded-lg px-2.5 py-1.5 shrink-0 disabled:opacity-50"
++                    >
++                        {detecting ? '...' : 'Détecter'}
++                    </button>
++                </div>
++                {detectMsg && <p className="text-xs text-gray-400">{detectMsg}</p>}
++                <div className="flex items-center gap-2">
++                    <input
++                        type="datetime-local"
++                        value={rappelLocal}
++                        onChange={(e) => setRappelLocal(e.target.value)}
++                        className="flex-1 rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
++                    />
++                    {rappelLocal && (
++                        <button type="button" onClick={() => setRappelLocal('')} className="text-xs font-semibold text-red-400 hover:text-red-600 shrink-0">
++                            Retirer
++                        </button>
++                    )}
++                </div>
++                {rappelLocal && (
++                    <select
++                        value={recurrence}
++                        onChange={(e) => setRecurrence(e.target.value as NoteRecurrence)}
++                        className="w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
++                    >
++                        {NOTE_RECURRENCES.map((r) => (
++                            <option key={r.value} value={r.value}>{r.label}</option>
++                        ))}
++                    </select>
++                )}
++            </div>
++
+             {formError && <p className="text-xs text-red-500">{formError}</p>}
+             <div className="flex gap-2">
+                 <button
+@@ -115,6 +295,12 @@ export default function NotesPage() {
+         </form>
+     );
+ 
++    const statusTabs: { value: StatusFilter; label: string }[] = [
++        { value: 'tous', label: 'Toutes' },
++        { value: 'ouvert', label: 'En cours' },
++        { value: 'fait', label: 'Faites' },
++    ];
++
+     return (
+         <div className="min-h-screen bg-gray-50 px-4 py-8">
+             <div className="max-w-2xl mx-auto space-y-4">
+@@ -124,8 +310,9 @@ export default function NotesPage() {
+                 </div>
+                 <p className="text-sm text-gray-400 -mt-2">
+                     Note ici tout ce que tu veux garder. C'est privé : toi seul(e) vois ton cahier. Dans le chat,
+-                    touche la pastille « Mon cahier » pour que Vanessa te rappelle ce que tu as noté — elle ne
+-                    répond alors qu'à partir de ces notes.
++                    touche la pastille « Mon cahier » pour que Vanessa te rappelle ce que tu as noté, ou demande-lui
++                    directement de noter ou de cocher quelque chose pour toi — elle écrit ici, et tu peux toujours
++                    tout changer depuis cette page. Vanessa ne peut rien supprimer : seulement toi.
+                 </p>
+ 
+                 {editingId === 'new' ? form : (
+@@ -137,6 +324,20 @@ export default function NotesPage() {
+                     </button>
+                 )}
+ 
++                <div className="flex items-center gap-2">
++                    {statusTabs.map((t) => (
++                        <button
++                            key={t.value}
++                            onClick={() => setStatusFilter(t.value)}
++                            className={`text-xs font-semibold px-3 py-1.5 rounded-full transition-colors ${
++                                statusFilter === t.value ? 'bg-brand text-ink' : 'bg-gray-100 text-gray-500'
++                            }`}
++                        >
++                            {t.label}
++                        </button>
++                    ))}
++                </div>
++
+                 {notes.length > 3 && (
+                     <input
+                         value={search}
+@@ -163,13 +364,37 @@ export default function NotesPage() {
+                             editingId === n.$id ? (
+                                 <div key={n.$id}>{form}</div>
+                             ) : (
+-                                <div key={n.$id} className="bg-white rounded-2xl border border-gray-100 p-4">
++                                <div key={n.$id} className={`bg-white rounded-2xl border p-4 ${n.status === 'fait' ? 'border-gray-100 opacity-60' : 'border-gray-100'}`}>
+                                     <div className="flex items-start justify-between gap-2 mb-1">
+-                                        <p className="text-sm font-semibold text-gray-800 break-words min-w-0">{n.title || 'Sans titre'}</p>
++                                        <p className={`text-sm font-semibold break-words min-w-0 ${n.status === 'fait' ? 'line-through text-gray-400' : 'text-gray-800'}`}>
++                                            {n.title || 'Sans titre'}
++                                        </p>
+                                         <span className="text-xs text-gray-300 shrink-0">{formatDate(n.updatedAt)}</span>
+                                     </div>
+                                     {n.content && <p className="text-sm text-gray-600 whitespace-pre-wrap break-words">{n.content}</p>}
+-                                    <div className="flex items-center gap-3 mt-3">
++
++                                    {n.items && n.items.length > 0 && (
++                                        <ul className="mt-2 space-y-1">
++                                            {n.items.map((it, idx) => (
++                                                <li key={idx} className={`text-xs flex items-center gap-1.5 ${it.done ? 'line-through text-gray-300' : 'text-gray-600'}`}>
++                                                    <span>{it.done ? '☑' : '☐'}</span>
++                                                    <span className="break-words">{it.text}</span>
++                                                </li>
++                                            ))}
++                                        </ul>
++                                    )}
++
++                                    {n.rappelAt && (
++                                        <p className="text-xs text-brand-hover font-semibold mt-2">
++                                            ⏰ {formatDate(n.rappelAt)}
++                                            {n.recurrence !== 'aucune' && (n.recurrence === 'quotidien' ? ' · tous les jours' : ' · toutes les semaines')}
++                                        </p>
++                                    )}
++
++                                    <div className="flex items-center gap-3 mt-3 flex-wrap">
++                                        <button onClick={() => handleToggleDone(n)} className="text-xs font-semibold text-gray-500 hover:text-gray-700">
++                                            {n.status === 'fait' ? '↺ Rouvrir' : '✓ Marquer fait'}
++                                        </button>
+                                         <button onClick={() => openEdit(n)} className="text-xs font-semibold text-gray-500 hover:text-gray-700">Modifier</button>
+                                         {confirmDeleteId === n.$id ? (
+                                             <span className="flex items-center gap-2 text-xs">
+-- 
+2.43.0
+
