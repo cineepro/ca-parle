@@ -11,6 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SHARED = [
     { source: path.join(root, 'functions/_shared/vanessaPersona.js'), out: 'persona.js', targets: ['send-message', 'vanessa-daily-post', 'vanessa-checkin', 'manage-campaigns', 'ads-reminders'] },
     { source: path.join(root, 'functions/_shared/campaignDates.js'), out: 'campaignDates.js', targets: ['manage-campaigns', 'manage-subscriptions'] },
+    { source: path.join(root, 'functions/_shared/frenchDateParser.js'), out: 'frenchDateParser.js', targets: ['manage-notes', 'send-message', 'notebook-reminders'] },
+    { source: path.join(root, 'functions/_shared/notebookWrites.js'), out: 'notebookWrites.js', targets: ['manage-notes', 'send-message', 'notebook-reminders'] },
 ];
 export const SOURCE = SHARED[0].source;     // (conservés pour les tests existants)
 export const TARGETS = SHARED[0].targets;

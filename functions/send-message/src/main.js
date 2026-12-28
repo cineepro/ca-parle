@@ -55,6 +55,7 @@ import { pickLexicon, LEXICON_FETCH_LIMIT } from './lexicon.js';
 import { findDiscussedCampaign, isEngagement, buildDiscussionContext } from './adFollowUp.js';
 import { detectReminderEvent, buildReminderAckContext, recordEngagement, shouldAsk, appendAsk, markAsked, applyReminderEvent } from './adReminders.js';
 import { loadReferences, selectReferences, buildReferencesContext, mentionedEntries, recordMentions } from './references.js';
+import { NOTEBOOK_TOOLS, runNotebookTools } from './notebookTools.js';
 
 // Modèle Claude utilisé par défaut pour les réponses de Vanessa : Haiku 4.5 (le moins cher).
 // Sonnet 5 reste plus fidèle au personnage mais consomme bien plus. Pour en changer SANS toucher
@@ -110,19 +111,22 @@ function buildNotebookContext(notes) {
     const rules = `\n\nMODE « MON CAHIER » ACTIF. Tu es le rappel personnel de CETTE personne : tu t'appuies UNIQUEMENT sur le contenu de son cahier de notes (plus ton vocabulaire habituel pour le style) — jamais sur tes connaissances générales, jamais sur d'autres sources.
 RÈGLES DU CAHIER :
 - Réponds seulement avec ce qui est écrit dans le cahier. Si la réponse n'y est pas, dis simplement que tu ne la trouves pas dans son cahier et propose d'ajouter une note.
-- Tu peux rappeler, retrouver, résumer, regrouper ou mettre en ordre ce qu'elle a noté ; cite le titre de la note quand ça aide. Tu n'écris ni ne modifies rien dans son cahier : pour ajouter, changer ou supprimer une note, elle passe par « Mon cahier » (menu de gauche).
+- Tu peux rappeler, retrouver, résumer, regrouper ou mettre en ordre ce qu'elle a noté ; cite le titre de la note quand ça aide.
+- Tu peux maintenant ÉCRIRE dans son cahier avec les outils noter / modifier_note / terminer_note, quand elle te le demande clairement ("note que...", "rappelle-moi de...", "c'est fait", "change la note..."). N'utilise ces outils QUE sur demande claire — jamais de ta propre initiative. Après avoir écrit, confirme en UNE phrase ce que tu as noté, et si un rappel est programmé, redis la date/heure en clair pour qu'elle puisse te corriger si ce n'est pas ça. Il n'y a pas d'outil pour supprimer une note : si elle veut en supprimer une, dis-lui de passer par « Mon cahier » (menu de gauche).
+- Chaque note du cahier ci-dessous porte un identifiant entre crochets, ex. [id: abc123] — copie-le EXACTEMENT pour modifier_note/terminer_note, ne l'invente jamais ; si tu ne sais pas laquelle, demande à la personne de préciser.
 - Si sa question n'a aucun rapport avec son cahier, ne réponds pas dessus : dis-lui simplement que là tu cherches dans ses notes personnelles, et qu'elle peut te reposer sa question autrement (par exemple sans parler de son cahier) pour que tu réponses normalement.
 - Ces notes sont privées : tu ne les mentionnes qu'à elle.`;
 
     if (!notes || notes.length === 0) {
-        return rules + `\n\nSON CAHIER EST VIDE : cette personne n'a encore rien noté. Dis-le-lui clairement, dans ton style (il n'y a encore aucune note), explique en une phrase qu'elle peut en écrire depuis « Mon cahier » dans le menu, et n'invente RIEN à la place.`;
+        return rules + `\n\nSON CAHIER EST VIDE : cette personne n'a encore rien noté. Dis-le-lui clairement, dans ton style (il n'y a encore aucune note), et propose-lui d'en ajouter une — soit en te le disant directement ("note que..."), soit depuis « Mon cahier » dans le menu.`;
     }
 
     let used = 0;
     const blocks = [];
     for (const n of notes) {
         const date = n.updatedAt ? new Date(n.updatedAt).toLocaleDateString('fr-FR') : '';
-        const block = `### ${n.title || 'Sans titre'}${date ? ` (modifiée le ${date})` : ''}\n${n.content || ''}`;
+        const bits = [date ? `modifiée le ${date}` : '', n.status === 'fait' ? 'faite' : '', n.rappelAt ? `rappel prévu le ${new Date(n.rappelAt).toLocaleString('fr-FR')}` : ''].filter(Boolean).join(', ');
+        const block = `### ${n.title || 'Sans titre'}${bits ? ` (${bits})` : ''} [id: ${n.$id}]\n${n.content || ''}`;
         if (used + block.length > NOTEBOOK_MAX_CHARS && blocks.length > 0) break;
         blocks.push(block);
         used += block.length;
@@ -656,9 +660,38 @@ async function selectRelevantKnowledge({ candidates, userMessage, maxResults, AN
 
 // ── Briques communes aux deux moteurs de recherche (ancien et Qdrant) ──
 
+// Au-delà de ce nombre de notes, le tri par simple récence (les plus récentes d'abord, jusqu'à
+// épuiser NOTEBOOK_MAX_CHARS) risque de faire disparaître une vieille note pourtant pile sur le
+// sujet. NOTEBOOK_RELEVANCE_THRESHOLD déclenche alors un classement par PERTINENCE — mais en
+// JAVASCRIPT local (mots en commun avec la question), SANS AUCUN appel à Claude : ça ne coûte
+// donc rien en tokens, contrairement à selectRelevantKnowledge (utilisé ailleurs dans ce
+// fichier pour les connecteurs partenaires), qui elle appelle le modèle. En dessous du seuil,
+// comportement inchangé (récence simple) — la plupart des cahiers sont petits et n'ont besoin
+// de rien de plus.
+const NOTEBOOK_RELEVANCE_THRESHOLD = 15;
+const STOPWORDS_FR = new Set(['le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'et', 'à', 'au', 'aux', 'en', 'que', 'qui', 'pour', 'avec', 'dans', 'sur', 'est', 'ce', 'cette', 'mon', 'ma', 'mes', 'tu', 'je', 'il', 'elle', 'tes', 'ton', 'ta', 'me', 'te', 'se', 'pas', 'ne', 'moi', 'toi']);
+const wordsOf = (s) => (String(s || '').toLowerCase().match(/[a-zàâéèêëîïôöùûüç0-9]+/g) || []).filter((w) => w.length > 2 && !STOPWORDS_FR.has(w));
+
+/** Classe les notes par mots en commun avec la question (score simple) ; la récence ne sert qu'à départager une égalité. Aucun appel modèle. */
+function rankNotesByKeywords(notes, queryText) {
+    const queryWords = new Set(wordsOf(queryText));
+    if (queryWords.size === 0) return notes; // question sans mot exploitable (ex. juste "salut") : on garde l'ordre par récence
+    return notes
+        .map((n) => {
+            const noteWords = wordsOf(`${n.title || ''} ${n.content || ''}`);
+            const overlap = noteWords.reduce((acc, w) => acc + (queryWords.has(w) ? 1 : 0), 0);
+            // Une note avec un rappel encore ouvert reste visible même sans mot en commun : souvent
+            // ce qu'on cherche avec "rappelle-moi ce que j'ai à faire" ne reprend pas les mots exacts.
+            const hasOpenReminder = n.status !== 'fait' && n.rappelAt ? 1 : 0;
+            return { n, score: overlap * 10 + hasOpenReminder * 3 };
+        })
+        .sort((a, b) => b.score - a.score || String(b.n.updatedAt || b.n.$updatedAt).localeCompare(String(a.n.updatedAt || a.n.$updatedAt)))
+        .map((x) => x.n);
+}
+
 // « Mon cahier » : uniquement les notes de CETTE personne (filtre strict sur callerId, jamais celles de quelqu'un
 // d'autre). Aucun tri de pertinence par Claude, aucune note de connecteur ni publicité.
-async function buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, log }) {
+async function buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, lastUserMessage, log }) {
     let notes = [];
     if (COLLECTION_USER_NOTES && callerId) {
         try {
@@ -667,6 +700,10 @@ async function buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLEC
                 Query.limit(300),
             ]);
             notes = result.documents.sort((a, b) => String(b.updatedAt || b.$updatedAt).localeCompare(String(a.updatedAt || a.$updatedAt)));
+            if (notes.length > NOTEBOOK_RELEVANCE_THRESHOLD) {
+                notes = rankNotesByKeywords(notes, lastUserMessage);
+                log(`📒 Cahier volumineux (${notes.length} notes) : classement par mots-clés local (sans appel Claude) plutôt que par simple récence.`);
+            }
         } catch (err) {
             log(`⚠️ Cahier de notes illisible : ${err.message}`);
         }
@@ -805,7 +842,7 @@ async function retrieveWithQdrant({ history, lastUserMessage, databases, DATABAS
         out.effectiveConnectorId = NOTEBOOK_CONNECTOR_ID;
         out.effectiveConnectorIds = [NOTEBOOK_CONNECTOR_ID];
         out.contributingDocs = [notebook];
-        out.knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, log });
+        out.knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, lastUserMessage, log });
         return out;
     }
 
@@ -972,7 +1009,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
             effectiveConnectorId = NOTEBOOK_CONNECTOR_ID;
             effectiveConnectorIds = [NOTEBOOK_CONNECTOR_ID];
             contributingDocs = [notebook];
-            knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, log });
+            knowledgeContext = await buildNotebookKnowledge({ notebook, databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId, lastUserMessage, log });
         } else if (routed.length > 0) {
             // ── 2. Recherche DANS ces connecteurs seulement, avec un plafond de notes pour l'ensemble. ──
             // Un seul sujet : lot de 60 candidates. Deux sujets : 30 chacun (alternées), puis UN seul tri de
@@ -1180,27 +1217,48 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
 
     log(`📨 ${messages.length} messages envoyés à Claude, rôles: [${messages.map((m) => m.role).join(', ')}]`);
 
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': ANTHROPIC_API_KEY,
-            'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-            model: replyModel,
-            system: VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + referencesContext + discussionContext + reminderContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : '')),
-            messages,
-            max_tokens: VANESSA_MAX_TOKENS,
-        }),
-    });
+    const systemPrompt = VANESSA_SYSTEM_PROMPT + (includeAppGuide ? APP_GUIDE_CONTEXT : '') + ZEM_CONTEXT + (includeUac ? UAC_CONTEXT : '') + LENGTH_RULE_CONTEXT + continuationContext(history, VANESSA_USER_ID) + knowledgeContext + referencesContext + discussionContext + reminderContext + resourcesContext + lexiconContext + memoryContext + (publiciteContext || (ADS_ENGINE === 'on' ? ENGINE_ADS_NOTE : ''));
 
-    if (!response.ok) {
-        const errorBody = await response.text();
-        log(`❌ Détail erreur Claude (${response.status}) : ${errorBody}`);
-        throw new Error(`Claude a répondu ${response.status} : ${errorBody}`);
+    // Outils d'écriture du cahier : déclarés UNIQUEMENT en mode « Mon cahier » — jamais sur les
+    // autres messages, donc aucun coût de token ajouté sur la quasi-totalité des conversations.
+    const notebookToolsActive = effectiveConnectorId === NOTEBOOK_CONNECTOR_ID && !!COLLECTION_USER_NOTES && !!callerId;
+
+    async function callClaude(msgs, { withTools } = {}) {
+        const response = await fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+            body: JSON.stringify({
+                model: replyModel,
+                system: systemPrompt,
+                messages: msgs,
+                max_tokens: VANESSA_MAX_TOKENS,
+                ...(withTools ? { tools: NOTEBOOK_TOOLS } : {}),
+            }),
+        });
+        if (!response.ok) {
+            const errorBody = await response.text();
+            log(`❌ Détail erreur Claude (${response.status}) : ${errorBody}`);
+            throw new Error(`Claude a répondu ${response.status} : ${errorBody}`);
+        }
+        return response.json();
     }
-    const data = await response.json();
+
+    let data = await callClaude(messages, { withTools: notebookToolsActive });
+    let totalInputTokens = data.usage?.input_tokens || 0;
+    let totalOutputTokens = data.usage?.output_tokens || 0;
+
+    // Un SEUL aller-retour d'outils maximum (jamais de boucle) : Vanessa écrit la note, puis
+    // termine sa phrase — ça borne le coût et évite qu'un enchaînement d'outils reparte sans fin.
+    if (notebookToolsActive && data.stop_reason === 'tool_use') {
+        const toolUseBlocks = (data.content || []).filter((b) => b.type === 'tool_use');
+        log(`🛠️ Mon cahier : ${toolUseBlocks.length} outil(s) appelé(s) par Vanessa (${toolUseBlocks.map((b) => b.name).join(', ')})`);
+        const toolResults = await runNotebookTools(toolUseBlocks, { databases, DATABASE_ID, COLLECTION_USER_NOTES, callerId });
+        const followUp = [...messages, { role: 'assistant', content: data.content }, { role: 'user', content: toolResults }];
+        data = await callClaude(followUp, { withTools: false });
+        totalInputTokens += data.usage?.input_tokens || 0;
+        totalOutputTokens += data.usage?.output_tokens || 0;
+    }
+
     // Ne pas prendre content[0] à l'aveugle : claude-sonnet-5 peut renvoyer
     // un bloc de réflexion interne (type "thinking") AVANT le bloc de
     // texte — le premier élément n'est alors pas forcément le texte. On
@@ -1216,7 +1274,7 @@ Même dans cette posture : si tu perçois un vrai signe de détresse authentique
         log('⚠️ Réponse ramenée à la dernière phrase complète (limite de tokens ou de taille atteinte).');
         await emitEvent('reply_truncated', 'warning', `stop_reason=${data.stop_reason}`, { outputTokens: data.usage?.output_tokens || 0 });
     }
-    const answerTokens = (data.usage?.input_tokens || 0) + (data.usage?.output_tokens || 0);
+    const answerTokens = totalInputTokens + totalOutputTokens;
     return {
         text: finished.text,
         tokensUsed: answerTokens + routingTokens, // quota de la personne : réponse + aiguillage
