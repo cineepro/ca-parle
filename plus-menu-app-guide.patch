@@ -1,0 +1,305 @@
+From c7097fd1008d9ad0c17027089e4936d50c794ec6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 11:02:37 +0100
+Subject: [PATCH] =?UTF-8?q?feat(vanessa):=20menu=20"+"=20(campus=20carte/U?=
+ =?UTF-8?q?AC-inscription/=C3=87a=20parle),=20app=20guide=20enrichi?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dans la discussion avec Vanessa, le bouton caméra devient un "+" qui ouvre
+un petit menu : Campus carte (espace UAC), UAC-inscription (etudiant.bj
+affiché en plein écran, avec repli "nouvel onglet" toujours visible —
+Vanessa n'intercepte jamais le NPI/mot de passe/code SMS, tout se passe
+directement avec le vrai site), Ça parle (accueil), et toujours Photo.
+Inchangé pour les autres conversations (menu Photo/Document existant).
+
+Le guide d'app d'ensemble que Vanessa connaît mentionne maintenant "Mon
+cahier", ces nouveaux raccourcis du "+", et répond clairement à "c'est
+payant ?" : tout est gratuit pour la personne, seule la pub pour les
+commerces partenaires est payante (côté commerce, jamais côté personne).
+
+Corrige aussi scripts/setupNotebookV2.mjs : affiche la vraie cause
+(droits vs ID) au lieu de toujours dire "collection introuvable".
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014AeYFXrj9xF3U35xtcuSX3
+---
+ functions/send-message/src/main.js            |  7 ++-
+ scripts/setupNotebookV2.mjs                   | 10 +++-
+ .../messaging/components/MessageComposer.tsx  | 43 +++++++++++----
+ src/pages/ConversationPage.tsx                | 13 ++++-
+ src/pages/EtudiantBjPage.tsx                  | 52 +++++++++++++++++++
+ src/router/AppRouter.tsx                      |  9 ++++
+ 6 files changed, 120 insertions(+), 14 deletions(-)
+ create mode 100644 src/pages/EtudiantBjPage.tsx
+
+diff --git a/functions/send-message/src/main.js b/functions/send-message/src/main.js
+index 15bb317..bbd95a2 100644
+--- a/functions/send-message/src/main.js
++++ b/functions/send-message/src/main.js
+@@ -437,9 +437,12 @@ CE QUE TU SAIS SUR LE FONCTIONNEMENT DE LA PLATEFORME — si on te demande comme
+ - Signalement : bouton "Signaler" sur tout contenu problématique, examiné par la modération.
+ - Messagerie privée : possible avec l'auteur d'une histoire non-anonyme.
+ - Toi : chat texte/vocal/image, humeurs, mémoire consultable et effaçable depuis le profil, limite quotidienne d'échanges (annoncée par toi-même si atteinte).
++- Mon cahier (connecteur à activer dans la discussion) : un carnet de notes personnel et privé. La personne y écrit ce qu'elle veut garder (rendez-vous, idée, programme) ; toi, tu peux aussi y noter, modifier ou cocher une chose terminée si on te le demande en discutant — jamais de ta propre initiative. Tu peux y programmer un vrai rappel (elle reçoit le message à l'heure dite), avec répétition possible (tous les jours/toutes les semaines), et des listes à cocher pour un "programme" à plusieurs étapes. Tout ce que tu écris reste modifiable par la personne depuis la page "Mon cahier".
+ - Ça sert : répertoire de bons plans (lieux/services) et prix du moment, affiché par défaut en carte interactive (bascule liste disponible). Ajout via "Balance ton bon plan", validation avant publication, confirmations communautaires, itinéraire routier depuis la position réelle.
+ - Espace UAC (dans Ça Parle, en glissant l'écran vers la gauche) : actualités de l'Université d'Abomey-Calavi et Carte Campus pour localiser les lieux du campus.
+-- Notifications en temps réel, newsletter par email désinscriptible.`;
++- Dans TA discussion à toi, le bouton "+" à côté de la case d'écriture ouvre un petit menu : "Campus carte" (emmène direct vers la Carte Campus de l'espace UAC), "UAC-inscription" (ouvre le site officiel etudiant.bj pour s'inscrire/se réinscrire à l'université — la personne s'y connecte avec son NPI, directement sur le vrai site), "Ça parle" (retour à l'accueil des histoires), et toujours "Photo" pour t'envoyer une image.
++- Notifications en temps réel, newsletter par email désinscriptible.
++- Ce qui est payant : discuter avec toi, publier sur Ça Parle, utiliser Ça sert, Mon cahier et l'espace UAC sont TOUS gratuits pour la personne, sans exception. La seule chose payante sur la plateforme, c'est l'espace publicitaire que des commerces/entreprises achètent pour se faire connaître (ce sont les lignes "PUB :" ou les fiches partenaires que tu peux voir dans la discussion) — ça ne coûte jamais rien à la personne qui te parle, seulement à l'entreprise qui fait sa pub.`;
+ 
+ // ── Économie de tokens : certains blocs du prompt ne sont envoyés que s'ils servent ──
+ // On travaille sur le texte des derniers messages de la PERSONNE (pas ceux de Vanessa),
+@@ -459,7 +462,7 @@ function recentUserText(history, vanessaId, count = 3) {
+ // Le guide de l'app (≈1 700 caractères) n'est utile que si la conversation parle
+ // de l'app ou de Vanessa elle-même. Pour un "salut" ou une discussion normale, on l'économise.
+ // Liste VOLONTAIREMENT large : mieux vaut l'envoyer pour rien que rater une vraie question.
+-const APP_GUIDE_TRIGGERS = /(\bapp\b|appli|application|plateforme|vanessa|ca parle|ca sert|comment (ca )?(marche|fonctionne)|fonctionn|fonctionnalite|bouton|menu|profil|compte|publi|histoire|ragot|revelation|temoignage|rumeur|anonym|reaction|predict|\bvote|reputation|badge|reference|signal|moderat|messagerie|bon plan|itineraire|\bcarte\b|connecteur|partenaire|memoire|efface|notification|newsletter|\bemail|vocal|\bvoix\b|photo|\bimage|limite|quota|humeur|tu (peux|sais|fais|es)|qui es.?tu|ca sert a quoi|utilis|inscri|parametre|reglage|telecharg|install|aide|help)/;
++const APP_GUIDE_TRIGGERS = /(\bapp\b|appli|application|plateforme|vanessa|ca parle|ca sert|comment (ca )?(marche|fonctionne)|fonctionn|fonctionnalite|bouton|menu|profil|compte|publi|histoire|ragot|revelation|temoignage|rumeur|anonym|reaction|predict|\bvote|reputation|badge|reference|signal|moderat|messagerie|bon plan|itineraire|\bcarte\b|campus|connecteur|partenaire|memoire|efface|notification|newsletter|\bemail|vocal|\bvoix\b|photo|\bimage|limite|quota|humeur|tu (peux|sais|fais|es)|qui es.?tu|ca sert a quoi|utilis|inscri|etudiant\.?bj|\buac\b|parametre|reglage|telecharg|install|aide|help|cahier|\bnote[s]?\b|rappel|programme|gratuit|payant|\bpaie\b|paiement|\bprix\b|\bcout|argent|\bfrais\b|abonnement|souscri|combien ca coute|publicite|\bpub\b|sponsor)/;
+ 
+ function needsAppGuide(history, vanessaId) {
+     return APP_GUIDE_TRIGGERS.test(normalizeForMatch(recentUserText(history, vanessaId)));
+diff --git a/scripts/setupNotebookV2.mjs b/scripts/setupNotebookV2.mjs
+index c1bdcd3..a115fd6 100644
+--- a/scripts/setupNotebookV2.mjs
++++ b/scripts/setupNotebookV2.mjs
+@@ -21,7 +21,15 @@ const already = (label) => console.log(`   ✔ ${label} : déjà là`);
+ async function tolerate(label, fn) { try { await fn(); done(label); } catch (e) { if (e.code === 409) already(label); else throw e; } }
+ 
+ try { await db.getCollection(DB, NOTES); console.log(`✔ Collection ${NOTES} : déjà là`); }
+-catch { console.error(`La collection ${NOTES} n'existe pas — ce script ajoute des champs à ton cahier EXISTANT, il ne le crée pas.`); process.exit(1); }
++catch (e) {
++    if (e.code === 404) {
++        console.error(`La collection ${NOTES} n'existe pas dans la base ${DB} — ce script ajoute des champs à ton cahier EXISTANT, il ne le crée pas. Vérifie l'ID dans Appwrite → Functions → manage-notes → Variables → COLLECTION_USER_NOTES.`);
++    } else {
++        console.error(`Impossible de lire la collection ${NOTES} (code ${e.code ?? '?'}) : ${e.message}`);
++        console.error(`Si c'est une erreur de droits (401/403), la clé API n'a probablement pas le scope "databases.read" — recrée-la en cochant Databases (lecture ET écriture).`);
++    }
++    process.exit(1);
++}
+ 
+ const str = (key, size, required = false) => tolerate(`${NOTES}.${key}`, () => db.createStringAttribute(DB, NOTES, key, size, required, required ? undefined : '', false));
+ 
+diff --git a/src/features/messaging/components/MessageComposer.tsx b/src/features/messaging/components/MessageComposer.tsx
+index d927ce6..fdaec3c 100644
+--- a/src/features/messaging/components/MessageComposer.tsx
++++ b/src/features/messaging/components/MessageComposer.tsx
+@@ -2,7 +2,14 @@
+ import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+ import { ALLOWED_DOC_EXTENSIONS, MAX_DOC_BYTES } from '../services/messageService';
+ import { formatFileSize } from '../utils/messagePreview';
+-import { Camera, FileText, Mic, Paperclip, Send, X } from 'lucide-react';
++import { Camera, FileText, Mic, Paperclip, Plus, Send, X } from 'lucide-react';
++
++export interface ComposerMenuItem {
++    key: string;
++    label: string;
++    icon: React.ReactNode;
++    onSelect: () => void;
++}
+ 
+ interface Props {
+     onSend: (content: string) => void;
+@@ -23,11 +30,16 @@ interface Props {
+     // pour les conversations avec Vanessa ; le micro des notes vocales reste
+     // disponible à côté, inchangé.
+     onStartCall?: () => void;
++    // Raccourcis supplémentaires dans le menu du bouton d'ajout (ex : avec Vanessa,
++    // "Campus carte", "UAC-inscription", "Ça parle"). Dès qu'il y en a, le bouton
++    // devient un "+" qui ouvre un menu (Photo y est toujours ajoutée automatiquement
++    // à la suite) au lieu d'ouvrir directement l'appareil photo.
++    extraMenuItems?: ComposerMenuItem[];
+ }
+ 
+ const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 Mo
+ 
+-export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDocuments, replyingTo, onCancelReply, sending, prefill, onStartCall }: Props) => {
++export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDocuments, replyingTo, onCancelReply, sending, prefill, onStartCall, extraMenuItems }: Props) => {
+     const [content, setContent] = useState('');
+     const [recording, setRecording] = useState(false);
+     const [recordSeconds, setRecordSeconds] = useState(0);
+@@ -132,8 +144,9 @@ export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDo
+         }
+     };
+ 
++    const hasMenu = allowDocuments || (extraMenuItems && extraMenuItems.length > 0);
+     const openAttachMenu = () => {
+-        if (allowDocuments) setAttachMenuOpen((open) => !open);
++        if (hasMenu) setAttachMenuOpen((open) => !open);
+         else fileInputRef.current?.click();
+     };
+ 
+@@ -272,20 +285,32 @@ export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDo
+                             onClick={openAttachMenu}
+                             disabled={sending}
+                             className="w-10 h-10 rounded-full bg-gray-100 text-gray-600 flex items-center justify-center disabled:opacity-40 hover:bg-gray-200 transition-colors"
+-                            aria-label={allowDocuments ? 'Joindre un fichier' : 'Envoyer une photo'}
++                            aria-label={extraMenuItems?.length ? 'Plus d\'options' : allowDocuments ? 'Joindre un fichier' : 'Envoyer une photo'}
+                         >
+-                            {allowDocuments ? <Paperclip className="w-5 h-5" aria-hidden="true" /> : <Camera className="w-5 h-5" aria-hidden="true" />}
++                            {extraMenuItems?.length ? <Plus className="w-5 h-5" aria-hidden="true" /> : allowDocuments ? <Paperclip className="w-5 h-5" aria-hidden="true" /> : <Camera className="w-5 h-5" aria-hidden="true" />}
+                         </button>
+                         {attachMenuOpen && (
+                             <>
+                                 <div className="fixed inset-0 z-30" onClick={() => setAttachMenuOpen(false)} />
+-                                <div className="absolute bottom-12 left-0 z-40 w-44 rounded-2xl bg-white shadow-lg border border-gray-100 py-1.5 text-sm text-gray-700">
++                                <div className="absolute bottom-12 left-0 z-40 w-48 rounded-2xl bg-white shadow-lg border border-gray-100 py-1.5 text-sm text-gray-700">
++                                    {extraMenuItems?.map((item) => (
++                                        <button
++                                            key={item.key}
++                                            type="button"
++                                            className="w-full text-left px-4 py-2.5 hover:bg-gray-50 flex items-center"
++                                            onClick={() => { setAttachMenuOpen(false); item.onSelect(); }}
++                                        >
++                                            <span className="inline-flex w-[1.1em] h-[1.1em] mr-1.5 shrink-0" aria-hidden="true">{item.icon}</span> {item.label}
++                                        </button>
++                                    ))}
+                                     <button type="button" className="w-full text-left px-4 py-2.5 hover:bg-gray-50" onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>
+                                         <Camera className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" /> Photo
+                                     </button>
+-                                    <button type="button" className="w-full text-left px-4 py-2.5 hover:bg-gray-50" onClick={() => { setAttachMenuOpen(false); docInputRef.current?.click(); }}>
+-                                        <FileText className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" /> Document
+-                                    </button>
++                                    {allowDocuments && (
++                                        <button type="button" className="w-full text-left px-4 py-2.5 hover:bg-gray-50" onClick={() => { setAttachMenuOpen(false); docInputRef.current?.click(); }}>
++                                            <FileText className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" /> Document
++                                        </button>
++                                    )}
+                                 </div>
+                             </>
+                         )}
+diff --git a/src/pages/ConversationPage.tsx b/src/pages/ConversationPage.tsx
+index 2ded353..719adb8 100644
+--- a/src/pages/ConversationPage.tsx
++++ b/src/pages/ConversationPage.tsx
+@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
+ import { useParams, Link, useNavigate } from 'react-router-dom';
+ import { useConversationThread } from '@/features/messaging/hooks/useConversationThread';
+ import { MessageBubble } from '@/features/messaging/components/MessageBubble';
+-import { MessageComposer } from '@/features/messaging/components/MessageComposer';
++import { MessageComposer, type ComposerMenuItem } from '@/features/messaging/components/MessageComposer';
+ import { useAuth } from '@/features/auth/hooks/useAuth';
+ import { Avatar } from '@/components/ui/avatar';
+ import { conversationService } from '@/features/messaging/services/conversationService';
+@@ -14,7 +14,7 @@ import { getMessageStatus } from '@/features/messaging/utils/receipts';
+ import { getMessagePreview } from '@/features/messaging/utils/messagePreview';
+ import { VANESSA_USER_ID } from '@/api/constants';
+ import { VOICE_MESSAGES_ENABLED, LIVE_CALL_ENABLED } from '@/config/features';
+-import { Camera, Sparkles } from 'lucide-react';
++import { Camera, GraduationCap, MapPinned, Newspaper, Sparkles } from 'lucide-react';
+ import { UserName } from '@/features/profile/components/UserName';
+ import { VanessaInfoPopup } from '@/features/vanessa/components/VanessaInfoPopup';
+ 
+@@ -47,6 +47,14 @@ export default function ConversationPage() {
+     // Une réponse commencée ne doit pas suivre d'une conversation à l'autre.
+     useEffect(() => { setReplyingTo(null); }, [id]);
+ 
++    // Menu "+" du composeur, uniquement dans la discussion avec Vanessa (elle ne lit pas
++    // encore les documents, donc `allowDocuments` y est toujours faux — voir plus bas).
++    const vanessaMenuItems: ComposerMenuItem[] = isVanessaConversation ? [
++        { key: 'uac', label: 'Campus carte', icon: <MapPinned className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle?onglet=uac') },
++        { key: 'uac-inscription', label: 'UAC-inscription', icon: <GraduationCap className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/uac-inscription') },
++        { key: 'ca-parle', label: 'Ça parle', icon: <Newspaper className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle') },
++    ] : [];
++
+     const senderLabel = (senderId: string): string => {
+         if (senderId === user?.$id) return 'Toi';
+         if (VANESSA_USER_ID && senderId === VANESSA_USER_ID) return 'Vanessa';
+@@ -405,6 +413,7 @@ export default function ConversationPage() {
+                         sending={sending}
+                         prefill={writingPrefill}
+                         onStartCall={LIVE_CALL_ENABLED && isVanessaConversation ? call.start : undefined}
++                        extraMenuItems={vanessaMenuItems}
+                     />
+                 )}
+             </div>
+diff --git a/src/pages/EtudiantBjPage.tsx b/src/pages/EtudiantBjPage.tsx
+new file mode 100644
+index 0000000..73df3b7
+--- /dev/null
++++ b/src/pages/EtudiantBjPage.tsx
+@@ -0,0 +1,52 @@
++// src/pages/EtudiantBjPage.tsx — Vanessa
++// Accès à l'inscription/réinscription universitaire (etudiant.bj, portail du MESRS).
++//
++// IMPORTANT, volontaire : on affiche le VRAI site tel quel dans une iframe plein écran.
++// Vanessa n'intercepte, ne lit et ne stocke RIEN de ce qui s'y tape (NPI, mot de passe,
++// code SMS) — tout se passe directement entre l'étudiant et le site officiel, exactement
++// comme s'il l'avait ouvert dans un nouvel onglet. Si etudiant.bj refuse un jour d'être
++// affiché en iframe (politique de sécurité de leur côté, probable pour un portail d'identité
++// nationale), le bouton "Ouvrir dans un nouvel onglet" reste le repli : il est TOUJOURS
++// visible, pas seulement en cas d'échec, pour ne jamais laisser quelqu'un bloqué devant
++// un cadre vide sans issue.
++import { Link } from 'react-router-dom';
++import { GraduationCap, ExternalLink } from 'lucide-react';
++
++const ETUDIANT_BJ_URL = 'https://etudiant.bj/';
++
++export default function EtudiantBjPage() {
++    return (
++        <div className="min-h-screen bg-gray-50 flex flex-col">
++            <div className="flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-100 shrink-0">
++                <Link to="/accueil" className="text-gray-400 hover:text-gray-600" aria-label="Retour">←</Link>
++                <h1 className="text-base font-bold text-gray-800 flex-1 min-w-0 truncate">
++                    <GraduationCap className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" />
++                    Inscription UAC — etudiant.bj
++                </h1>
++                <a
++                    href={ETUDIANT_BJ_URL}
++                    target="_blank"
++                    rel="noopener noreferrer"
++                    className="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-full px-3 py-1.5 transition-colors"
++                >
++                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
++                    Nouvel onglet
++                </a>
++            </div>
++
++            <p className="text-xs text-gray-400 text-center px-4 py-1.5 bg-cream border-b border-gray-100 shrink-0">
++                C'est le vrai site du Ministère (MESRS) affiché ici — connecte-toi directement dessus avec ton NPI.
++                Vanessa ne voit jamais ton mot de passe ni tes codes SMS.
++            </p>
++
++            <iframe
++                src={ETUDIANT_BJ_URL}
++                title="etudiant.bj — inscription universitaire"
++                className="flex-1 w-full border-0"
++                // Pas de `sandbox` : le site a besoin de son propre JS, de cookies et de
++                // redirections OIDC pour la connexion — un bac à sable restrictif casserait
++                // justement la connexion qu'on cherche à préserver intacte.
++            />
++        </div>
++    );
++}
+diff --git a/src/router/AppRouter.tsx b/src/router/AppRouter.tsx
+index 6344a67..492c1d3 100644
+--- a/src/router/AppRouter.tsx
++++ b/src/router/AppRouter.tsx
+@@ -47,6 +47,7 @@ import MyReferencesPage from '@/pages/MyReferencesPage';
+ import SubscribePage from '@/pages/SubscribePage';
+ import SubscriptionStatusPage from '@/pages/SubscriptionStatusPage';
+ import AffiliatePage from '@/pages/AffiliatePage';
++import EtudiantBjPage from '@/pages/EtudiantBjPage';
+ 
+ export const AppRouter = () => {
+     return (
+@@ -291,6 +292,14 @@ export const AppRouter = () => {
+                         </ProtectedRoute>
+                     }
+                 />
++                <Route
++                    path="/uac-inscription"
++                    element={
++                        <ProtectedRoute>
++                            <EtudiantBjPage />
++                        </ProtectedRoute>
++                    }
++                />
+                 <Route path="*" element={<NotFoundPage />} />
+             </Routes>
+         </BrowserRouter>
+-- 
+2.43.0
+
