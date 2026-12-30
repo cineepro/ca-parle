@@ -21,7 +21,15 @@ const already = (label) => console.log(`   ✔ ${label} : déjà là`);
 async function tolerate(label, fn) { try { await fn(); done(label); } catch (e) { if (e.code === 409) already(label); else throw e; } }
 
 try { await db.getCollection(DB, NOTES); console.log(`✔ Collection ${NOTES} : déjà là`); }
-catch { console.error(`La collection ${NOTES} n'existe pas — ce script ajoute des champs à ton cahier EXISTANT, il ne le crée pas.`); process.exit(1); }
+catch (e) {
+    if (e.code === 404) {
+        console.error(`La collection ${NOTES} n'existe pas dans la base ${DB} — ce script ajoute des champs à ton cahier EXISTANT, il ne le crée pas. Vérifie l'ID dans Appwrite → Functions → manage-notes → Variables → COLLECTION_USER_NOTES.`);
+    } else {
+        console.error(`Impossible de lire la collection ${NOTES} (code ${e.code ?? '?'}) : ${e.message}`);
+        console.error(`Si c'est une erreur de droits (401/403), la clé API n'a probablement pas le scope "databases.read" — recrée-la en cochant Databases (lecture ET écriture).`);
+    }
+    process.exit(1);
+}
 
 const str = (key, size, required = false) => tolerate(`${NOTES}.${key}`, () => db.createStringAttribute(DB, NOTES, key, size, required, required ? undefined : '', false));
 

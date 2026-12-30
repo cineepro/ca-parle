@@ -2,7 +2,14 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { ALLOWED_DOC_EXTENSIONS, MAX_DOC_BYTES } from '../services/messageService';
 import { formatFileSize } from '../utils/messagePreview';
-import { Camera, FileText, Mic, Paperclip, Send, X } from 'lucide-react';
+import { Camera, FileText, Mic, Paperclip, Plus, Send, X } from 'lucide-react';
+
+export interface ComposerMenuItem {
+    key: string;
+    label: string;
+    icon: React.ReactNode;
+    onSelect: () => void;
+}
 
 interface Props {
     onSend: (content: string) => void;
@@ -23,11 +30,16 @@ interface Props {
     // pour les conversations avec Vanessa ; le micro des notes vocales reste
     // disponible à côté, inchangé.
     onStartCall?: () => void;
+    // Raccourcis supplémentaires dans le menu du bouton d'ajout (ex : avec Vanessa,
+    // "Campus carte", "UAC-inscription", "Ça parle"). Dès qu'il y en a, le bouton
+    // devient un "+" qui ouvre un menu (Photo y est toujours ajoutée automatiquement
+    // à la suite) au lieu d'ouvrir directement l'appareil photo.
+    extraMenuItems?: ComposerMenuItem[];
 }
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 Mo
 
-export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDocuments, replyingTo, onCancelReply, sending, prefill, onStartCall }: Props) => {
+export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDocuments, replyingTo, onCancelReply, sending, prefill, onStartCall, extraMenuItems }: Props) => {
     const [content, setContent] = useState('');
     const [recording, setRecording] = useState(false);
     const [recordSeconds, setRecordSeconds] = useState(0);
@@ -132,8 +144,9 @@ export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDo
         }
     };
 
+    const hasMenu = allowDocuments || (extraMenuItems && extraMenuItems.length > 0);
     const openAttachMenu = () => {
-        if (allowDocuments) setAttachMenuOpen((open) => !open);
+        if (hasMenu) setAttachMenuOpen((open) => !open);
         else fileInputRef.current?.click();
     };
 
@@ -272,20 +285,32 @@ export const MessageComposer = ({ onSend, onSendVoice, onSendAttachment, allowDo
                             onClick={openAttachMenu}
                             disabled={sending}
                             className="w-10 h-10 rounded-full bg-gray-100 text-gray-600 flex items-center justify-center disabled:opacity-40 hover:bg-gray-200 transition-colors"
-                            aria-label={allowDocuments ? 'Joindre un fichier' : 'Envoyer une photo'}
+                            aria-label={extraMenuItems?.length ? 'Plus d\'options' : allowDocuments ? 'Joindre un fichier' : 'Envoyer une photo'}
                         >
-                            {allowDocuments ? <Paperclip className="w-5 h-5" aria-hidden="true" /> : <Camera className="w-5 h-5" aria-hidden="true" />}
+                            {extraMenuItems?.length ? <Plus className="w-5 h-5" aria-hidden="true" /> : allowDocuments ? <Paperclip className="w-5 h-5" aria-hidden="true" /> : <Camera className="w-5 h-5" aria-hidden="true" />}
                         </button>
                         {attachMenuOpen && (
                             <>
                                 <div className="fixed inset-0 z-30" onClick={() => setAttachMenuOpen(false)} />
-                                <div className="absolute bottom-12 left-0 z-40 w-44 rounded-2xl bg-white shadow-lg border border-gray-100 py-1.5 text-sm text-gray-700">
+                                <div className="absolute bottom-12 left-0 z-40 w-48 rounded-2xl bg-white shadow-lg border border-gray-100 py-1.5 text-sm text-gray-700">
+                                    {extraMenuItems?.map((item) => (
+                                        <button
+                                            key={item.key}
+                                            type="button"
+                                            className="w-full text-left px-4 py-2.5 hover:bg-gray-50 flex items-center"
+                                            onClick={() => { setAttachMenuOpen(false); item.onSelect(); }}
+                                        >
+                                            <span className="inline-flex w-[1.1em] h-[1.1em] mr-1.5 shrink-0" aria-hidden="true">{item.icon}</span> {item.label}
+                                        </button>
+                                    ))}
                                     <button type="button" className="w-full text-left px-4 py-2.5 hover:bg-gray-50" onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>
                                         <Camera className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" /> Photo
                                     </button>
-                                    <button type="button" className="w-full text-left px-4 py-2.5 hover:bg-gray-50" onClick={() => { setAttachMenuOpen(false); docInputRef.current?.click(); }}>
-                                        <FileText className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" /> Document
-                                    </button>
+                                    {allowDocuments && (
+                                        <button type="button" className="w-full text-left px-4 py-2.5 hover:bg-gray-50" onClick={() => { setAttachMenuOpen(false); docInputRef.current?.click(); }}>
+                                            <FileText className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" /> Document
+                                        </button>
+                                    )}
                                 </div>
                             </>
                         )}

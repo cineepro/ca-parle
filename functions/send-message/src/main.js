@@ -437,9 +437,12 @@ CE QUE TU SAIS SUR LE FONCTIONNEMENT DE LA PLATEFORME — si on te demande comme
 - Signalement : bouton "Signaler" sur tout contenu problématique, examiné par la modération.
 - Messagerie privée : possible avec l'auteur d'une histoire non-anonyme.
 - Toi : chat texte/vocal/image, humeurs, mémoire consultable et effaçable depuis le profil, limite quotidienne d'échanges (annoncée par toi-même si atteinte).
+- Mon cahier (connecteur à activer dans la discussion) : un carnet de notes personnel et privé. La personne y écrit ce qu'elle veut garder (rendez-vous, idée, programme) ; toi, tu peux aussi y noter, modifier ou cocher une chose terminée si on te le demande en discutant — jamais de ta propre initiative. Tu peux y programmer un vrai rappel (elle reçoit le message à l'heure dite), avec répétition possible (tous les jours/toutes les semaines), et des listes à cocher pour un "programme" à plusieurs étapes. Tout ce que tu écris reste modifiable par la personne depuis la page "Mon cahier".
 - Ça sert : répertoire de bons plans (lieux/services) et prix du moment, affiché par défaut en carte interactive (bascule liste disponible). Ajout via "Balance ton bon plan", validation avant publication, confirmations communautaires, itinéraire routier depuis la position réelle.
 - Espace UAC (dans Ça Parle, en glissant l'écran vers la gauche) : actualités de l'Université d'Abomey-Calavi et Carte Campus pour localiser les lieux du campus.
-- Notifications en temps réel, newsletter par email désinscriptible.`;
+- Dans TA discussion à toi, le bouton "+" à côté de la case d'écriture ouvre un petit menu : "Campus carte" (emmène direct vers la Carte Campus de l'espace UAC), "UAC-inscription" (ouvre le site officiel etudiant.bj pour s'inscrire/se réinscrire à l'université — la personne s'y connecte avec son NPI, directement sur le vrai site), "Ça parle" (retour à l'accueil des histoires), et toujours "Photo" pour t'envoyer une image.
+- Notifications en temps réel, newsletter par email désinscriptible.
+- Ce qui est payant : discuter avec toi, publier sur Ça Parle, utiliser Ça sert, Mon cahier et l'espace UAC sont TOUS gratuits pour la personne, sans exception. La seule chose payante sur la plateforme, c'est l'espace publicitaire que des commerces/entreprises achètent pour se faire connaître (ce sont les lignes "PUB :" ou les fiches partenaires que tu peux voir dans la discussion) — ça ne coûte jamais rien à la personne qui te parle, seulement à l'entreprise qui fait sa pub.`;
 
 // ── Économie de tokens : certains blocs du prompt ne sont envoyés que s'ils servent ──
 // On travaille sur le texte des derniers messages de la PERSONNE (pas ceux de Vanessa),
@@ -459,7 +462,7 @@ function recentUserText(history, vanessaId, count = 3) {
 // Le guide de l'app (≈1 700 caractères) n'est utile que si la conversation parle
 // de l'app ou de Vanessa elle-même. Pour un "salut" ou une discussion normale, on l'économise.
 // Liste VOLONTAIREMENT large : mieux vaut l'envoyer pour rien que rater une vraie question.
-const APP_GUIDE_TRIGGERS = /(\bapp\b|appli|application|plateforme|vanessa|ca parle|ca sert|comment (ca )?(marche|fonctionne)|fonctionn|fonctionnalite|bouton|menu|profil|compte|publi|histoire|ragot|revelation|temoignage|rumeur|anonym|reaction|predict|\bvote|reputation|badge|reference|signal|moderat|messagerie|bon plan|itineraire|\bcarte\b|connecteur|partenaire|memoire|efface|notification|newsletter|\bemail|vocal|\bvoix\b|photo|\bimage|limite|quota|humeur|tu (peux|sais|fais|es)|qui es.?tu|ca sert a quoi|utilis|inscri|parametre|reglage|telecharg|install|aide|help)/;
+const APP_GUIDE_TRIGGERS = /(\bapp\b|appli|application|plateforme|vanessa|ca parle|ca sert|comment (ca )?(marche|fonctionne)|fonctionn|fonctionnalite|bouton|menu|profil|compte|publi|histoire|ragot|revelation|temoignage|rumeur|anonym|reaction|predict|\bvote|reputation|badge|reference|signal|moderat|messagerie|bon plan|itineraire|\bcarte\b|campus|connecteur|partenaire|memoire|efface|notification|newsletter|\bemail|vocal|\bvoix\b|photo|\bimage|limite|quota|humeur|tu (peux|sais|fais|es)|qui es.?tu|ca sert a quoi|utilis|inscri|etudiant\.?bj|\buac\b|parametre|reglage|telecharg|install|aide|help|cahier|\bnote[s]?\b|rappel|programme|gratuit|payant|\bpaie\b|paiement|\bprix\b|\bcout|argent|\bfrais\b|abonnement|souscri|combien ca coute|publicite|\bpub\b|sponsor)/;
 
 function needsAppGuide(history, vanessaId) {
     return APP_GUIDE_TRIGGERS.test(normalizeForMatch(recentUserText(history, vanessaId)));

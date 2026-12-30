@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useConversationThread } from '@/features/messaging/hooks/useConversationThread';
 import { MessageBubble } from '@/features/messaging/components/MessageBubble';
-import { MessageComposer } from '@/features/messaging/components/MessageComposer';
+import { MessageComposer, type ComposerMenuItem } from '@/features/messaging/components/MessageComposer';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { Avatar } from '@/components/ui/avatar';
 import { conversationService } from '@/features/messaging/services/conversationService';
@@ -14,7 +14,7 @@ import { getMessageStatus } from '@/features/messaging/utils/receipts';
 import { getMessagePreview } from '@/features/messaging/utils/messagePreview';
 import { VANESSA_USER_ID } from '@/api/constants';
 import { VOICE_MESSAGES_ENABLED, LIVE_CALL_ENABLED } from '@/config/features';
-import { Camera, Sparkles } from 'lucide-react';
+import { Camera, GraduationCap, MapPinned, Newspaper, Sparkles } from 'lucide-react';
 import { UserName } from '@/features/profile/components/UserName';
 import { VanessaInfoPopup } from '@/features/vanessa/components/VanessaInfoPopup';
 
@@ -46,6 +46,14 @@ export default function ConversationPage() {
 
     // Une réponse commencée ne doit pas suivre d'une conversation à l'autre.
     useEffect(() => { setReplyingTo(null); }, [id]);
+
+    // Menu "+" du composeur, uniquement dans la discussion avec Vanessa (elle ne lit pas
+    // encore les documents, donc `allowDocuments` y est toujours faux — voir plus bas).
+    const vanessaMenuItems: ComposerMenuItem[] = isVanessaConversation ? [
+        { key: 'uac', label: 'Campus carte', icon: <MapPinned className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle?onglet=uac') },
+        { key: 'uac-inscription', label: 'UAC-inscription', icon: <GraduationCap className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/uac-inscription') },
+        { key: 'ca-parle', label: 'Ça parle', icon: <Newspaper className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle') },
+    ] : [];
 
     const senderLabel = (senderId: string): string => {
         if (senderId === user?.$id) return 'Toi';
@@ -405,6 +413,7 @@ export default function ConversationPage() {
                         sending={sending}
                         prefill={writingPrefill}
                         onStartCall={LIVE_CALL_ENABLED && isVanessaConversation ? call.start : undefined}
+                        extraMenuItems={vanessaMenuItems}
                     />
                 )}
             </div>
