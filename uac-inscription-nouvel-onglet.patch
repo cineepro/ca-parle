@@ -1,0 +1,136 @@
+From 9de87f43e645f40a98f655ad86185da03c0ae079 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 15:43:32 +0100
+Subject: [PATCH] =?UTF-8?q?fix(vanessa):=20UAC-inscription=20ouvre=20etudi?=
+ =?UTF-8?q?ant.bj=20en=20nouvel=20onglet=20(iframe=20bloqu=C3=A9e)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+etudiant.bj renvoie Content-Security-Policy: frame-ancestors 'none' (confirmé
+en testant) : il interdit formellement d'être affiché en iframe par un autre
+site, une protection de sécurité délibérée pour un portail d'identité
+nationale (NPI + code SMS). Pas de contournement à chercher ici.
+
+Retire la page d'affichage intégré (EtudiantBjPage) et sa route /uac-inscription,
+devenues inutiles : l'option "UAC-inscription" du menu "+" ouvre directement
+etudiant.bj dans un nouvel onglet (window.open), comme l'option A convenue.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014AeYFXrj9xF3U35xtcuSX3
+---
+ src/pages/ConversationPage.tsx |  8 +++++-
+ src/pages/EtudiantBjPage.tsx   | 52 ----------------------------------
+ src/router/AppRouter.tsx       |  9 ------
+ 3 files changed, 7 insertions(+), 62 deletions(-)
+ delete mode 100644 src/pages/EtudiantBjPage.tsx
+
+diff --git a/src/pages/ConversationPage.tsx b/src/pages/ConversationPage.tsx
+index 719adb8..b8624a7 100644
+--- a/src/pages/ConversationPage.tsx
++++ b/src/pages/ConversationPage.tsx
+@@ -49,9 +49,15 @@ export default function ConversationPage() {
+ 
+     // Menu "+" du composeur, uniquement dans la discussion avec Vanessa (elle ne lit pas
+     // encore les documents, donc `allowDocuments` y est toujours faux — voir plus bas).
++    //
++    // UAC-inscription : etudiant.bj renvoie `Content-Security-Policy: frame-ancestors 'none'`
++    // (confirmé en testant — voir la console du navigateur), donc interdit formellement
++    // d'être affiché dans une iframe par un autre site. Pas de contournement propre à
++    // chercher ici : c'est une protection de sécurité délibérée pour un portail d'identité
++    // nationale (NPI + code SMS). On ouvre simplement le vrai site dans un nouvel onglet.
+     const vanessaMenuItems: ComposerMenuItem[] = isVanessaConversation ? [
+         { key: 'uac', label: 'Campus carte', icon: <MapPinned className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle?onglet=uac') },
+-        { key: 'uac-inscription', label: 'UAC-inscription', icon: <GraduationCap className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/uac-inscription') },
++        { key: 'uac-inscription', label: 'UAC-inscription', icon: <GraduationCap className="w-full h-full" aria-hidden="true" />, onSelect: () => window.open('https://etudiant.bj/', '_blank', 'noopener,noreferrer') },
+         { key: 'ca-parle', label: 'Ça parle', icon: <Newspaper className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle') },
+     ] : [];
+ 
+diff --git a/src/pages/EtudiantBjPage.tsx b/src/pages/EtudiantBjPage.tsx
+deleted file mode 100644
+index 73df3b7..0000000
+--- a/src/pages/EtudiantBjPage.tsx
++++ /dev/null
+@@ -1,52 +0,0 @@
+-// src/pages/EtudiantBjPage.tsx — Vanessa
+-// Accès à l'inscription/réinscription universitaire (etudiant.bj, portail du MESRS).
+-//
+-// IMPORTANT, volontaire : on affiche le VRAI site tel quel dans une iframe plein écran.
+-// Vanessa n'intercepte, ne lit et ne stocke RIEN de ce qui s'y tape (NPI, mot de passe,
+-// code SMS) — tout se passe directement entre l'étudiant et le site officiel, exactement
+-// comme s'il l'avait ouvert dans un nouvel onglet. Si etudiant.bj refuse un jour d'être
+-// affiché en iframe (politique de sécurité de leur côté, probable pour un portail d'identité
+-// nationale), le bouton "Ouvrir dans un nouvel onglet" reste le repli : il est TOUJOURS
+-// visible, pas seulement en cas d'échec, pour ne jamais laisser quelqu'un bloqué devant
+-// un cadre vide sans issue.
+-import { Link } from 'react-router-dom';
+-import { GraduationCap, ExternalLink } from 'lucide-react';
+-
+-const ETUDIANT_BJ_URL = 'https://etudiant.bj/';
+-
+-export default function EtudiantBjPage() {
+-    return (
+-        <div className="min-h-screen bg-gray-50 flex flex-col">
+-            <div className="flex items-center gap-3 px-4 py-3 bg-white border-b border-gray-100 shrink-0">
+-                <Link to="/accueil" className="text-gray-400 hover:text-gray-600" aria-label="Retour">←</Link>
+-                <h1 className="text-base font-bold text-gray-800 flex-1 min-w-0 truncate">
+-                    <GraduationCap className="inline-block w-[1.1em] h-[1.1em] align-[-0.18em] mr-1.5 shrink-0" aria-hidden="true" />
+-                    Inscription UAC — etudiant.bj
+-                </h1>
+-                <a
+-                    href={ETUDIANT_BJ_URL}
+-                    target="_blank"
+-                    rel="noopener noreferrer"
+-                    className="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-full px-3 py-1.5 transition-colors"
+-                >
+-                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+-                    Nouvel onglet
+-                </a>
+-            </div>
+-
+-            <p className="text-xs text-gray-400 text-center px-4 py-1.5 bg-cream border-b border-gray-100 shrink-0">
+-                C'est le vrai site du Ministère (MESRS) affiché ici — connecte-toi directement dessus avec ton NPI.
+-                Vanessa ne voit jamais ton mot de passe ni tes codes SMS.
+-            </p>
+-
+-            <iframe
+-                src={ETUDIANT_BJ_URL}
+-                title="etudiant.bj — inscription universitaire"
+-                className="flex-1 w-full border-0"
+-                // Pas de `sandbox` : le site a besoin de son propre JS, de cookies et de
+-                // redirections OIDC pour la connexion — un bac à sable restrictif casserait
+-                // justement la connexion qu'on cherche à préserver intacte.
+-            />
+-        </div>
+-    );
+-}
+diff --git a/src/router/AppRouter.tsx b/src/router/AppRouter.tsx
+index 492c1d3..6344a67 100644
+--- a/src/router/AppRouter.tsx
++++ b/src/router/AppRouter.tsx
+@@ -47,7 +47,6 @@ import MyReferencesPage from '@/pages/MyReferencesPage';
+ import SubscribePage from '@/pages/SubscribePage';
+ import SubscriptionStatusPage from '@/pages/SubscriptionStatusPage';
+ import AffiliatePage from '@/pages/AffiliatePage';
+-import EtudiantBjPage from '@/pages/EtudiantBjPage';
+ 
+ export const AppRouter = () => {
+     return (
+@@ -292,14 +291,6 @@ export const AppRouter = () => {
+                         </ProtectedRoute>
+                     }
+                 />
+-                <Route
+-                    path="/uac-inscription"
+-                    element={
+-                        <ProtectedRoute>
+-                            <EtudiantBjPage />
+-                        </ProtectedRoute>
+-                    }
+-                />
+                 <Route path="*" element={<NotFoundPage />} />
+             </Routes>
+         </BrowserRouter>
+-- 
+2.43.0
+
