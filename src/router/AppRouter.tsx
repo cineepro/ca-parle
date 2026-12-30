@@ -47,7 +47,6 @@ import MyReferencesPage from '@/pages/MyReferencesPage';
 import SubscribePage from '@/pages/SubscribePage';
 import SubscriptionStatusPage from '@/pages/SubscriptionStatusPage';
 import AffiliatePage from '@/pages/AffiliatePage';
-import EtudiantBjPage from '@/pages/EtudiantBjPage';
 
 export const AppRouter = () => {
     return (
@@ -289,14 +288,6 @@ export const AppRouter = () => {
                     element={
                         <ProtectedRoute>
                             <AffiliatePage />
-                        </ProtectedRoute>
-                    }
-                />
-                <Route
-                    path="/uac-inscription"
-                    element={
-                        <ProtectedRoute>
-                            <EtudiantBjPage />
                         </ProtectedRoute>
                     }
                 />

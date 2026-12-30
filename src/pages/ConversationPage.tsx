@@ -49,9 +49,15 @@ export default function ConversationPage() {
 
     // Menu "+" du composeur, uniquement dans la discussion avec Vanessa (elle ne lit pas
     // encore les documents, donc `allowDocuments` y est toujours faux — voir plus bas).
+    //
+    // UAC-inscription : etudiant.bj renvoie `Content-Security-Policy: frame-ancestors 'none'`
+    // (confirmé en testant — voir la console du navigateur), donc interdit formellement
+    // d'être affiché dans une iframe par un autre site. Pas de contournement propre à
+    // chercher ici : c'est une protection de sécurité délibérée pour un portail d'identité
+    // nationale (NPI + code SMS). On ouvre simplement le vrai site dans un nouvel onglet.
     const vanessaMenuItems: ComposerMenuItem[] = isVanessaConversation ? [
         { key: 'uac', label: 'Campus carte', icon: <MapPinned className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle?onglet=uac') },
-        { key: 'uac-inscription', label: 'UAC-inscription', icon: <GraduationCap className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/uac-inscription') },
+        { key: 'uac-inscription', label: 'UAC-inscription', icon: <GraduationCap className="w-full h-full" aria-hidden="true" />, onSelect: () => window.open('https://etudiant.bj/', '_blank', 'noopener,noreferrer') },
         { key: 'ca-parle', label: 'Ça parle', icon: <Newspaper className="w-full h-full" aria-hidden="true" />, onSelect: () => navigate('/ca-parle') },
     ] : [];
 
